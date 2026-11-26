@@ -25,6 +25,7 @@ from app.routers import (
     health,
     household,
     prices,
+    rankings,
     saved,
     search,
     trends,
@@ -116,6 +117,7 @@ def create_app() -> FastAPI:
     app.include_router(compare.router)
     app.include_router(search.router)
     app.include_router(trends.router)
+    app.include_router(rankings.router)
     app.include_router(auth.router)
     app.include_router(saved.router)
     app.include_router(household.router)

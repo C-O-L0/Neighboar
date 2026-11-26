@@ -78,11 +78,6 @@ def old_health():
     return RedirectResponse("/demo", status_code=308)
 
 
-@router.get("/rankings")
-def old_rankings():
-    return RedirectResponse("/", status_code=308)
-
-
 @router.get("/food")
 def old_food():
     return RedirectResponse("/", status_code=308)
