@@ -40,7 +40,7 @@ from app.repos.pg.rankings import PgRankingRepo
 from app.repos.pg.saved import PgSavedRepo
 from app.repos.pg.search import PgSearchRepo
 from app.repos.pg.trends import PgTrendRepo
-from app.services.explore import BlocksQuery, FitQuery, block_filter, window_ending
+from app.services.explore import HAWKER_RADII_M, BlocksQuery, FitQuery, block_filter, window_ending
 from app.services.places import RADII_M, SUGGESTIONS, parse_place
 from app.services.prices import Level, Scope
 from app.services.prices import window_ending as price_window
@@ -510,6 +510,16 @@ def block_fit_params(conn) -> list[dict]:
     return out
 
 
+# Food access (PR section 1): blocks of a flat type within budget with an open hawker centre within D metres, for
+# every offered D, with and without a town or a place. The same list runs on full data.
+def block_food_params(conn) -> list[dict]:
+    base = block_fit_params(conn)
+    plain = [p for p in base if set(p) == {"end", "flat_type", "budget"} and p["budget"] == "800000"]
+    near = [p for p in base if "place" in p and p.get("radius") == "2000" and "town" not in p]
+    town = [p for p in base if "town" in p and "place" not in p][:3]
+    return [{**p, "hawker": str(d)} for p in (*plain, *near, *town) for d in HAWKER_RADII_M]
+
+
 def _blocks_fit(repo, p):
     q = BlocksQuery.model_validate({k: v for k, v in p.items() if k != "end"})
     return repo.blocks_fit(block_filter(q, window_ending(p["end"])))
@@ -642,6 +652,12 @@ CASES: list[Case] = [
         pg_call=lambda conn, p: _blocks_fit(PgExploreRepo(conn), p),
         mongo_call=lambda db, p: _blocks_fit(MongoExploreRepo(db), p),
         params=block_fit_params,
+    ),
+    Case(
+        name="explore_blocks_food",
+        pg_call=lambda conn, p: _blocks_fit(PgExploreRepo(conn), p),
+        mongo_call=lambda db, p: _blocks_fit(MongoExploreRepo(db), p),
+        params=block_food_params,
     ),
     Case(
         name="explore_block_recent",

@@ -154,6 +154,8 @@ def test_lease_left_years():
         ("min_area", "301", "Floor area must be a number of square metres from 1 to 300."),
         ("min_area", "90.55", "Floor area must be a number of square metres from 1 to 300."),
         ("page", "0", "Page must be a whole number from 1 to 10000."),
+        ("hawker", "750", "Hawker centre distance must be 500 m, 1 km or 2 km."),
+        ("hawker", "1 km", "Hawker centre distance must be 500 m, 1 km or 2 km."),
     ],
 )
 def test_blocks_query_errors_are_plain(field, value, message):
@@ -171,3 +173,15 @@ def test_blocks_pipelines_use_only_typed_values():
     assert budget == {"median_price": {"$lte": Decimal128("650000")}, "area_median": {"$gte": Decimal128("90")}}
     near = blocks_near_pipeline(f, {"type": "Point", "coordinates": [103.9, 1.3]})
     assert near[0]["$geoNear"]["maxDistance"] == 2000 and near[0]["$geoNear"]["query"] == {"town.name": "BISHAN"}
+
+
+def test_the_food_filter_is_off_by_default_and_adds_a_geonear_lookup_when_set():
+    q = BlocksQuery.model_validate({"flat_type": "4 ROOM", "budget": "650000"})
+    assert block_filter(q, WINDOW).hawker_m is None
+    assert not any("hawker_centres" in str(s) for s in blocks_pipeline(block_filter(q, WINDOW)))
+    f = block_filter(q.model_copy(update={"hawker": 1000}), WINDOW)
+    assert f.hawker_m == 1000
+    lookup = next(s["$lookup"] for s in blocks_pipeline(f) if s.get("$lookup", {}).get("from") == "hawker_centres")
+    near = lookup["pipeline"][0]["$geoNear"]
+    assert near["near"] == "$$loc" and near["maxDistance"] == 1000
+    assert near["query"] == {"properties.STATUS": {"$ne": "Under Construction"}}

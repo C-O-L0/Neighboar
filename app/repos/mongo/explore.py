@@ -18,7 +18,7 @@ from pymongo.database import Database
 from app.repos.dto import BlockFit, BlockFitPage, FlatTypeRange, FlatTypeRecent, TownBaseline, TownFit
 from app.repos.mongo.building import coord
 from app.services.explore import PAGE_SIZE, BlockFilter, Window
-from app.services.food import round_metres
+from app.services.food import EXCLUDED_STATUS, round_metres
 from app.services.search import RESALE_TYPES
 from etl.clean import FLAT_TYPE_IDS
 
@@ -152,6 +152,35 @@ _LOCATION = [
 ]  # fmt: skip
 
 
+def _hawker_stages(hawker_m: int) -> list[dict]:
+    """Food access: each block that fits gets its location, then a $lookup whose sub-pipeline runs $geoNear on
+    hawker_centres from that location (open centres only, within hawker_m metres, nearest first); blocks with no
+    such centre are dropped. Same rule as the PostgreSQL LATERAL Haversine (app/repos/pg/explore.py)."""
+    near = {
+        "near": "$$loc",
+        "distanceField": "d",
+        "spherical": True,
+        "key": "geometry",
+        "maxDistance": hawker_m,
+        "query": {"properties.STATUS": {"$ne": EXCLUDED_STATUS}},
+    }
+    return [
+        *_LOCATION,
+        {"$match": {"location": {"$type": "object"}}},
+        {
+            "$lookup": {
+                "from": "hawker_centres",
+                "let": {"loc": "$location"},
+                "pipeline": [{"$geoNear": near}, {"$sort": {"d": 1, "_id": 1}}, {"$limit": 1}, {"$project": {"d": 1}}],
+                "as": "hawker",
+            }
+        },
+        {"$match": {"hawker.0": {"$exists": True}}},
+        {"$set": {"hawker_distance": {"$first": "$hawker.d"}}},
+        {"$unset": "hawker"},
+    ]
+
+
 def _filters_and_page(f: BlockFilter, sort: dict) -> list[dict]:
     """The budget, lease and area filters on the per-block medians, then the total and one page."""
     match: dict = {"median_price": {"$lte": Decimal128(f.budget)}}
@@ -159,14 +188,12 @@ def _filters_and_page(f: BlockFilter, sort: dict) -> list[dict]:
         match["lease_year"] = {"$gte": f.min_lease_year}
     if f.min_area is not None:
         match["area_median"] = {"$gte": Decimal128(f.min_area)}
+    food = [] if f.hawker_m is None else _hawker_stages(f.hawker_m)
+    page = [{"$sort": sort}, {"$skip": f.offset}, {"$limit": PAGE_SIZE}, *([] if food else _LOCATION)]
     return [
         {"$match": match},
-        {
-            "$facet": {
-                "total": [{"$count": "n"}],
-                "rows": [{"$sort": sort}, {"$skip": f.offset}, {"$limit": PAGE_SIZE}, *_LOCATION],
-            }
-        },
+        *food,
+        {"$facet": {"total": [{"$count": "n"}], "rows": page}},
     ]
 
 
@@ -256,6 +283,7 @@ def _block_fit(d: dict) -> BlockFit:
         distance_m=round_metres(d["distance"]) if "distance" in d else None,
         latitude=coord(d["location"]["coordinates"][1]) if isinstance(d.get("location"), dict) else None,
         longitude=coord(d["location"]["coordinates"][0]) if isinstance(d.get("location"), dict) else None,
+        hawker_distance_m=round_metres(d["hawker_distance"]) if "hawker_distance" in d else None,
     )
 
 

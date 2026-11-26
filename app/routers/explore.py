@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from app.services.explain import Subject, tags
 from app.services.explore import (
     FEW_SALES,
+    HAWKER_RADII_M,
     PAGE_SIZE,
     BlocksQuery,
     best_fit,
@@ -37,7 +38,7 @@ from etl.clean import TOWN_IDS
 router = APIRouter()
 
 # Query parameters Explore reads; anything else in the URL is ignored. place_text is what the buyer typed.
-PARAMS = ("flat_type", "budget", "place_text", "place", "radius", "town", "min_lease", "min_area", "page")
+PARAMS = ("flat_type", "budget", "place_text", "place", "radius", "town", "min_lease", "min_area", "hawker", "page")
 TEXT_MAX = 100  # longer values are cut before they are echoed back into the form
 
 
@@ -179,6 +180,7 @@ def explore(request: Request):
         "suggestions": SUGGESTIONS,
         "radii": RADII_M,
         "larger_radius": larger,
+        "hawker_radii": HAWKER_RADII_M,
         "all_towns": sorted(TOWN_IDS),
         "link": lambda **changes: _link(values, **changes),
         "map": map_data(page.rows, place if place is not None and place.located else None, query.radius),

@@ -221,3 +221,17 @@ def test_no_blocks_and_no_place_means_no_map():
 def test_map_scripts_and_styles_are_served_from_the_site():
     for path in ("/static/vendor/leaflet.js", "/static/vendor/leaflet.css", "/static/map.js"):
         assert get(path).status_code == 200, path
+
+
+@pytest.mark.parametrize("db", ["pg", "mongo"])
+def test_the_hawker_filter_keeps_the_choice_and_shows_each_blocks_nearest_centre(db):
+    resp = get(f"/explore?flat_type=4+ROOM&budget=600000&hawker=500&db={db}")
+    assert resp.status_code == 200
+    assert '<option value="500" selected>500 m</option>' in resp.text
+    assert "open hawker centre" in resp.text
+    assert ("blocks that fit", "PostgreSQL" if db == "pg" else "MongoDB") in TIMING.findall(resp.text)
+
+
+def test_a_bad_hawker_distance_is_422():
+    resp = get("/explore?flat_type=4+ROOM&budget=600000&hawker=750")
+    assert resp.status_code == 422 and "Hawker centre distance must be 500 m, 1 km or 2 km." in resp.text
