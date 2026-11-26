@@ -64,7 +64,7 @@ Cleaning (`etl/clean.py`) maps HDB's property town codes to town names, normalis
 
 ## How the two databases model it
 
-- **PostgreSQL** (`db/postgres/`): 13 tables in third normal form: towns, blocks, flat types and models, flats by type per block, sales, hawker centres, buyers and their saved blocks, and four for households. Foreign keys, checks and triggers enforce the rules (a household has at most two members, a shared shortlist at most 50 blocks, a member has no personal shortlist). A materialised view holds the monthly town figures.
+- **PostgreSQL** (`db/postgres/`): 13 tables in Boyce-Codd normal form ([docs/normalisation.md](docs/normalisation.md) lists the functional dependencies and checks each table): towns, blocks, flat types and models, flats by type per block, sales, hawker centres, buyers and their saved blocks, and four for households. Foreign keys, checks and triggers enforce the rules (a household has at most two members, a shared shortlist at most 50 blocks, a member has no personal shortlist). A materialised view holds the monthly town figures.
 - **MongoDB** (`db/mongo/`): `building_profiles` embeds a block's details, latest sales and statistics so a block page is one read; `resale_transactions` keeps the full history; `buyers` embeds saved blocks; `households` embeds members and the shared shortlist; `hawker_centres` and block locations use 2dsphere indexes. Collection validators and unique indexes enforce the same rules; multi-document changes run in transactions.
 
 Diagrams are in `docs/diagrams/` (ERD, document model, architecture). `docs/integrity_matrix.md` maps each rule to how both databases enforce it and the test that proves it.
