@@ -116,7 +116,7 @@ def _insert_sale(conn, building_id, flat_type_id, flat_model_id, **over):
     }
     cols = ["building_id", "flat_type_id", "flat_model_id", *v]
     conn.execute(
-        sql.SQL("INSERT INTO resale_transaction ({}) VALUES ({})").format(
+        sql.SQL("INSERT INTO v_admin_sale ({}) VALUES ({})").format(  # app_admin writes sales only through the view
             sql.SQL(", ").join(map(sql.Identifier, cols)),
             sql.SQL(", ").join(sql.Placeholder() * len(cols)),
         ),
@@ -149,11 +149,12 @@ def test_valid_sale_is_accepted_by_admin(pg_admin):
     _insert_sale(pg_admin, *_any_sale(pg_admin))  # rolled back by the fixture
 
 
-def test_sale_without_source_is_rejected(pg_admin):
-    """source has no default: an insert that forgets it fails instead of reading as snapshot."""
-    b, ft, fm = _any_sale(pg_admin)
+def test_sale_without_source_is_rejected(pg_owner):
+    """source has no default on the table: an insert that forgets it fails instead of reading as snapshot.
+    (Only v_admin_sale, the admin's way in, defaults it to admin.)"""
+    b, ft, fm = _any_sale(pg_owner)
     with pytest.raises(errors.NotNullViolation):
-        pg_admin.execute(
+        pg_owner.execute(
             """INSERT INTO resale_transaction (building_id, flat_type_id, flat_model_id, txn_month, storey_min,
                    storey_max, floor_area_sqm, remaining_lease_months, resale_price)
                VALUES (%s, %s, %s, '2025-01-01', 1, 3, 90.0, 800, 500000.00)""",

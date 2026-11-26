@@ -60,7 +60,7 @@ PG_TABLES = {
     "sale_all": "resale_transaction",
     "snapshot_sale": "resale_transaction",
     "hawker_centre": "hawker_centre",
-    "buyer": "buyer",
+    "buyer": "v_buyer_public",  # the same rows; app_ro (the benchmark's identity) may not read buyer (009)
     "saved_building": "saved_building",
 }
 PG_WHERE = {

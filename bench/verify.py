@@ -2,8 +2,9 @@
 
 Settles first (refresh_town_stats() as app_admin), then compares the two databases as PG app_ro and MongoDB app:
 
-  1. every Case in the equivalence registry (tests/equivalence/cases.py) whose `writes` flag is false, with
-     assert_equivalent over the case's full parameter list. Cases that write are never called here;
+  1. every Case in the equivalence registry (tests/equivalence/cases.py) whose `writes` and `reads_secrets` flags are
+     false, with assert_equivalent over the case's full parameter list. Cases that write are never called here, and
+     the accounts case (it reads password hashes, which app_ro may not since 009_buyer_public.sql) runs in the tests;
   2. the bench-only checks: median_exact (PostgreSQL percentile_disc against the MongoDB $sortArray lower median,
      exactly equal for every parameter set) and building_recent_lookup (the $lookup returns the same sale ids in the
      same order as the embedded recent_sales, txn_month DESC then txn_id DESC, as db/mongo/stats.py).
@@ -58,7 +59,7 @@ def resolve_building_ids(cases: list[BenchCase], pg_conn) -> None:
 def verify_registry(pg_conn, mongo_db, cases: list[Case], result: VerifyResult, force_mismatch: bool = False) -> None:
     forced = force_mismatch
     for case in cases:
-        if case.writes:
+        if case.writes or case.reads_secrets:  # app_ro may not read password hashes (009_buyer_public.sql)
             continue
         params = case.params(pg_conn)
         if not params:

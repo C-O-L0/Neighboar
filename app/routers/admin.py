@@ -11,7 +11,7 @@ import time
 from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from psycopg import Connection
 from pymongo.database import Database
@@ -63,6 +63,8 @@ def _page(request: Request, repo, status: int = 200, errors=None, delete_errors=
         "last": _state(request).last,
         "stale_since": _state(request).stale_since,
         "list_limit": LIST_LIMIT,
+        "import_max_rows": service.IMPORT_MAX_ROWS,
+        "import_header": ",".join(FIELDS),
     }
     return templates.TemplateResponse(request, "admin.html", context, status_code=status)
 
@@ -139,4 +141,12 @@ def rebuild_stats(request: Request, pg: PgConn, mongo: MongoDb):
     if request.state.db_mode != "mongo":
         return _message(request, "Not available", "The block statistics rebuild applies to MongoDB mode.", 400)
     service.rebuild_block_stats(_state(request), _repo(pg, mongo))
+    return _back(request)
+
+
+@router.post("/import")
+def import_sales(request: Request, pg: PgConn, mongo: MongoDb, file: UploadFile | None = None):
+    """Import sales from a CSV file: one transaction, a SAVEPOINT per row in PostgreSQL (Lec07 p.10)."""
+    data = file.file.read(service.IMPORT_MAX_BYTES + 1) if file is not None else b""
+    service.import_sales(_state(request), request.state.db_mode, _repo(pg, mongo), data)
     return _back(request)

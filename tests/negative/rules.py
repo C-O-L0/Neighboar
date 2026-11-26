@@ -1,8 +1,9 @@
 """Enumerate every write rule from the live catalogues of both databases (task 3.5a).
 
-PostgreSQL: constraints (c, f, n, p, u), unique indexes that have no constraint, user triggers, and the
-length and precision limits of VARCHAR and NUMERIC columns. MongoDB: every rule found by walking the live
-collection validators. Keys look like `pg:<table>.<name>` and `mongo:<collection>:<json path>:<keyword>`.
+PostgreSQL: constraints (c, f, n, p, u), the CHECKs of domains that columns use, unique indexes that have no
+constraint, user triggers, the length and precision limits of VARCHAR and NUMERIC columns, and views WITH CHECK
+OPTION. MongoDB: every rule found by walking the live collection validators. Keys look like `pg:<table>.<name>`
+and `mongo:<collection>:<json path>:<keyword>`.
 """
 
 from __future__ import annotations
@@ -59,6 +60,27 @@ PG_TYPES = """
            OR (data_type = 'numeric' AND numeric_precision IS NOT NULL))
     ORDER BY 1, 2"""
 
+# CHECK constraints of a domain (CREATE DOMAIN, 007_domains.sql) live on the type, not the table: one rule per
+# column that uses the domain, keyed like a table CHECK, since the violation names the domain constraint.
+PG_DOMAIN_CHECKS = """
+    SELECT c.table_name, k.conname, c.column_name
+    FROM information_schema.columns c
+    JOIN pg_namespace n ON n.nspname = c.domain_schema
+    JOIN pg_type t ON t.typnamespace = n.oid AND t.typname = c.domain_name
+    JOIN pg_constraint k ON k.contypid = t.oid AND k.contype = 'c'
+    WHERE c.table_schema = 'public' AND c.table_name = ANY(%s)
+    ORDER BY 1, 2"""
+
+# Views WITH CHECK OPTION (008_admin_sale_view.sql): an insert or update through the view that the view would not show
+# is refused (SQLSTATE 44000). One rule per such view, keyed `pg:<view>.check_option`.
+PG_CHECK_OPTION_VIEWS = """
+    SELECT c.relname
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind = 'v'
+      AND EXISTS (SELECT 1 FROM unnest(c.reloptions) o WHERE o LIKE 'check_option=%%')
+    ORDER BY 1"""
+
 SCHEMA_KEYWORDS = (
     "bsonType",
     "minimum",
@@ -75,19 +97,23 @@ SCHEMA_KEYWORDS = (
 def pg_rules(conn) -> dict[str, dict]:
     """key -> {kind, table, name, column}.
 
-    kind is the pg_constraint type letter (c, f, n, p, u), "index", "trigger" or "type"; column is set for
-    NOT NULL rules and for :type rules.
+    kind is the pg_constraint type letter (c, f, n, p, u), "index", "trigger", "type" or "view" (a view WITH CHECK
+    OPTION); column is set for NOT NULL rules and for :type rules.
     """
     tables = list(TABLES)
     rules: dict[str, dict] = {}
     for table, name, kind, column in conn.execute(PG_CONSTRAINTS, (tables,)):
         rules[f"pg:{table}.{name}"] = {"kind": kind, "table": table, "name": name, "column": column}
+    for table, name, column in conn.execute(PG_DOMAIN_CHECKS, (tables,)):
+        rules[f"pg:{table}.{name}"] = {"kind": "c", "table": table, "name": name, "column": column}
     for table, name in conn.execute(PG_INDEXES, (tables,)):
         rules[f"pg:{table}.{name}"] = {"kind": "index", "table": table, "name": name, "column": None}
     for table, name in conn.execute(PG_TRIGGERS, (tables,)):
         rules[f"pg:{table}.{name}"] = {"kind": "trigger", "table": table, "name": name, "column": None}
     for table, column in conn.execute(PG_TYPES, (tables,)):
         rules[f"pg:{table}.{column}:type"] = {"kind": "type", "table": table, "name": None, "column": column}
+    for (view,) in conn.execute(PG_CHECK_OPTION_VIEWS):
+        rules[f"pg:{view}.check_option"] = {"kind": "view", "table": view, "name": "check_option", "column": None}
     return rules
 
 

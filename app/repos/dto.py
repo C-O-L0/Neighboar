@@ -354,6 +354,26 @@ class SaleResult:
         return self.before is not None
 
 
+@dataclass(frozen=True)
+class ImportedRow:
+    row: int  # 1-based data row of the CSV (the header is row 0)
+    txn_id: int
+
+
+@dataclass(frozen=True)
+class RejectedRow:
+    row: int
+    reason: str  # the rule that refused it, in the same words in both databases
+
+
+@dataclass(frozen=True)
+class ImportReport:
+    """What a CSV import did: the rows committed (together) and the rows refused, each with its reason."""
+
+    accepted: list[ImportedRow]
+    rejected: list[RejectedRow]
+
+
 DISTANCE_TOL = Decimal("1")  # metres: PostgreSQL Haversine (R = 6378100 m) vs MongoDB $geoNear (BUILD_PLAN section 6)
 
 

@@ -22,7 +22,7 @@ It is the INF2003 database project of Team 65. Every feature is built twice, onc
 | Town trends | Monthly typical price and sales for a town and flat type, with a 12-month line |
 | Shortlist and compare | Save blocks with notes (up to 50), compare 2 to 4 side by side |
 | Household | Invite a partner and share one shortlist; accept merges both lists in one transaction |
-| Admin | Record or delete a sale; a "simulate failure" option shows the rollback |
+| Admin | Record a sale or delete one recorded through Admin; a "simulate failure" option shows the rollback |
 | Demo mode | For presenters: switch each page between PostgreSQL and MongoDB, see every query and its time, and open "Behind the scenes" for health, query plans and benchmark results |
 
 The [user manual](docs/user_manual.md) walks through every page with screenshots.
@@ -40,7 +40,7 @@ The [user manual](docs/user_manual.md) walks through every page with screenshots
 | Benchmark | `bench/`: timed cases, throughput, scaling and index on/off, with charts |
 | CI | GitHub Actions: lint (ruff), the whole stack on the sample data, every test |
 
-Both database images are pinned to exact versions, so every machine and the benchmark run the same releases. The app connects with least-privilege accounts: buyers' pages use a read-write role without schema rights, the admin routes a separate role, and the benchmark's reads a select-only role.
+Both database images are pinned to exact versions, so every machine and the benchmark run the same releases. The app connects with least-privilege accounts: buyers' pages use a read-write role without schema rights, the admin routes a separate role, and the benchmark's reads a select-only role that sees accounts only through a view without password hashes.
 
 ## Data
 
