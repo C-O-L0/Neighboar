@@ -16,8 +16,21 @@ from pymongo import ReturnDocument
 from pymongo.database import Database
 from pymongo.errors import WriteError
 
-from app.repos.dto import BuildingRef, Figures, NewSale, SaleOutcome, SaleResult, SaleRow
+from app.repos.dto import (
+    BuildingRef,
+    Figures,
+    ImportedRow,
+    ImportReport,
+    NewSale,
+    RejectedRow,
+    SaleOutcome,
+    SaleResult,
+    SaleRow,
+)
+from app.services.admin import MAX_LEASE_MONTHS, MAX_STOREY
+from app.services.search import MAX_AREA, RESALE_TYPES
 from db.mongo.stats import rebuild_all_stats, stats_for_building
+from etl.clean import FLAT_TYPE_IDS
 
 DOCUMENT_VALIDATION_FAILURE = 121
 PRICE_SCALE = Decimal("0.01")
@@ -35,6 +48,55 @@ def _admin_sale(txn_id: int) -> dict:
     """An admin-recorded sale by id. Admins delete only these, as PostgreSQL's v_admin_sale allows (MongoDB has no
     updatable views, so the repo filters on source)."""
     return {"_id": txn_id, "source": "admin"}
+
+
+_PROFILE_FIELDS = {"block": 1, "street": 1, "town.name": 1, "year_completed": 1, "lease_commence_year": 1}
+
+
+def _sale_doc(txn_id: int, sale: NewSale, profile: dict) -> dict:
+    """The resale_transactions document of an admin sale, with the block fields copied from its profile."""
+    return {
+        "_id": txn_id,
+        "building_id": sale.building_id,
+        "town": profile["town"]["name"],
+        "block": profile["block"],
+        "street": profile["street"],
+        "flat_type": sale.flat_type,
+        "flat_model": sale.flat_model,
+        "txn_month": datetime(sale.txn_month.year, sale.txn_month.month, 1, tzinfo=UTC),
+        "storey_min": sale.storey_min,
+        "storey_max": sale.storey_max,
+        "floor_area_sqm": Decimal128(sale.floor_area_sqm.quantize(AREA_SCALE)),
+        "remaining_lease_months": sale.remaining_lease_months,
+        "resale_price": Decimal128(sale.resale_price.quantize(PRICE_SCALE)),
+        "lease_commence_year": profile.get("lease_commence_year"),
+        "source": "admin",
+    }
+
+
+def import_violation(sale: NewSale, profile: dict | None) -> str | None:
+    """Why PostgreSQL would refuse this imported row, in the same words, or None.
+
+    MongoDB has no savepoints: an insert the validator refuses aborts the whole transaction. So each row is checked
+    first, in the order PostgreSQL meets the rules: the price domain while the row is built, then the BEFORE INSERT
+    trigger (a), then the table CHECKs (PostgreSQL evaluates them in name order).
+    """
+    if profile is None:
+        return "there is no such block"
+    if sale.resale_price <= 0:
+        return "violates price_positive"
+    if sale.flat_type not in RESALE_TYPES:
+        return f"flat type {FLAT_TYPE_IDS[sale.flat_type]} is not sold on the resale market"
+    reason = predates_completion(sale.txn_month, profile.get("year_completed"))
+    if reason is not None:
+        return reason
+    if not Decimal(0) < sale.floor_area_sqm < MAX_AREA:
+        return "violates resale_transaction_floor_area_sqm_check"
+    if not 0 <= sale.remaining_lease_months <= MAX_LEASE_MONTHS:
+        return "violates resale_transaction_remaining_lease_months_check"
+    if not 1 <= sale.storey_min <= sale.storey_max <= MAX_STOREY:
+        return "violates storey_band"
+    return None
 
 
 def predates_completion(txn_month, year_completed: int | None) -> str | None:
@@ -84,7 +146,7 @@ class MongoAdminRepo:
             txn_id = counter["seq"]
             profile = self.db.building_profiles.find_one(
                 {"_id": sale.building_id},
-                {"block": 1, "street": 1, "town.name": 1, "year_completed": 1, "lease_commence_year": 1},
+                _PROFILE_FIELDS,
                 session=session,
             )
             if profile is None:
@@ -92,26 +154,7 @@ class MongoAdminRepo:
             reason = predates_completion(sale.txn_month, profile.get("year_completed"))
             if reason is not None:
                 raise _Stop(SaleResult(SaleOutcome.REJECTED, reason=reason))
-            self.db.resale_transactions.insert_one(
-                {
-                    "_id": txn_id,
-                    "building_id": sale.building_id,
-                    "town": profile["town"]["name"],
-                    "block": profile["block"],
-                    "street": profile["street"],
-                    "flat_type": sale.flat_type,
-                    "flat_model": sale.flat_model,
-                    "txn_month": datetime(sale.txn_month.year, sale.txn_month.month, 1, tzinfo=UTC),
-                    "storey_min": sale.storey_min,
-                    "storey_max": sale.storey_max,
-                    "floor_area_sqm": Decimal128(sale.floor_area_sqm.quantize(AREA_SCALE)),
-                    "remaining_lease_months": sale.remaining_lease_months,
-                    "resale_price": Decimal128(sale.resale_price.quantize(PRICE_SCALE)),
-                    "lease_commence_year": profile.get("lease_commence_year"),
-                    "source": "admin",
-                },
-                session=session,
-            )
+            self.db.resale_transactions.insert_one(_sale_doc(txn_id, sale, profile), session=session)
             self._update_profile(sale.building_id, session)
             if simulate_failure:
                 raise _Stop(SaleResult(SaleOutcome.OK, txn_id, before=before))
@@ -153,6 +196,39 @@ class MongoAdminRepo:
         if result.rolled_back:
             return SaleResult(result.outcome, result.txn_id, before=before, after=self.figures(building_id))
         return result
+
+    def import_sales(self, rows: list[tuple[int, NewSale]]) -> ImportReport:
+        """Import (row number, sale) pairs in one with_transaction: every row is checked first (import_violation),
+        the valid ones are written with their own counter ids, and each touched block's stats are recomputed in the
+        same transaction. The report matches PostgreSQL's savepoint import row for row."""
+
+        def work(session) -> ImportReport:
+            ids = sorted({sale.building_id for _, sale in rows})
+            cursor = self.db.building_profiles.find({"_id": {"$in": ids}}, _PROFILE_FIELDS, session=session)
+            profiles = {p["_id"]: p for p in cursor}
+            accepted: list[ImportedRow] = []
+            rejected: list[RejectedRow] = []
+            touched: set[int] = set()
+            for row, sale in rows:
+                reason = import_violation(sale, profiles.get(sale.building_id))
+                if reason is not None:
+                    rejected.append(RejectedRow(row, reason))
+                    continue
+                counter = self.db.counters.find_one_and_update(
+                    {"_id": "txn"}, {"$inc": {"seq": 1}}, return_document=ReturnDocument.AFTER, session=session
+                )
+                if counter is None:
+                    raise LookupError("the txn counter is missing; reload the data")
+                doc = _sale_doc(counter["seq"], sale, profiles[sale.building_id])
+                self.db.resale_transactions.insert_one(doc, session=session)
+                accepted.append(ImportedRow(row, counter["seq"]))
+                touched.add(sale.building_id)
+            for building_id in sorted(touched):
+                self._update_profile(building_id, session)
+            return ImportReport(accepted, rejected)
+
+        with self.db.client.start_session() as session:
+            return session.with_transaction(work)
 
     def _update_profile(self, building_id: int, session) -> None:
         self.db.building_profiles.update_one(

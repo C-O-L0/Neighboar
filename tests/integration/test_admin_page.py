@@ -26,7 +26,7 @@ MODES = ("pg", "mongo")
 PASSWORD = "correct horse battery"
 NOTICE = re.compile(r'<div class="(?:ok|bad) notice" role="status">(.*?)</div>', re.S)
 CSRF = re.compile(r'name="csrf_token" value="([^"]+)"')
-ADMIN_POSTS = ("/admin/sales", "/admin/sales/delete", "/admin/refresh", "/admin/rebuild-stats")
+ADMIN_POSTS = ("/admin/sales", "/admin/sales/delete", "/admin/import", "/admin/refresh", "/admin/rebuild-stats")
 
 
 @pytest.fixture(scope="module")
@@ -404,3 +404,40 @@ def test_admin_routes_never_touch_the_normal_pool_or_client(mode, app, make_user
         # Control: the tripwire does trip for a normal page, so the checks above mean something.
         with pytest.raises(AssertionError, match="normal"):
             admin.get("/search", mode)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_import_csv_commits_the_good_rows_and_lists_the_bad_ones(mode, make_user, plan, cleanup):
+    """Lec07 p.10: one transaction, a savepoint per row in PostgreSQL; the notice lists each refused row."""
+    admin = make_user(mode, admin=True)
+    before = state_of(mode, cleanup)
+    good = sale_form(plan)
+    rows = [
+        good,
+        {**good, "resale_price": "0"},
+        {**good, "storey_min": "6", "storey_max": "4"},
+        {**good, "block": "9999"},
+    ]
+    body = ",".join(sale_form(plan)) + "\n" + "".join(",".join(r.values()) + "\n" for r in rows)
+    resp = admin.http.post(
+        f"/admin/import?db={mode}",
+        data={"csrf_token": admin.token(mode)},
+        files={"file": ("sales.csv", body.encode(), "text/csv")},
+    )
+    page = admin.follow(resp)
+    text = notice(page)
+    assert text.startswith("Imported 1 of 4 rows")
+    assert "row 2: violates price_positive" in text and "row 3: violates storey_band" in text
+    assert "row 4: there is no such block" in text
+    assert "import sales (write):" in page.text
+    assert state_of(mode, cleanup)[0] == before[0] + 1
+
+
+def test_import_without_a_header_is_a_message(make_user):
+    admin = make_user("pg", admin=True)
+    resp = admin.http.post(
+        "/admin/import?db=pg",
+        data={"csrf_token": admin.token("pg")},
+        files={"file": ("sales.csv", b"1,2,3\n", "text/csv")},
+    )
+    assert notice(admin.follow(resp)).startswith("The first line must be the header")

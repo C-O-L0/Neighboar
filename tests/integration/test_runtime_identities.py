@@ -176,6 +176,7 @@ ROUTES: dict[str, tuple[str, Callable[[SimpleNamespace], Req]]] = {
     "GET /admin": ("admin", lambda c: Req("/admin")),
     "POST /admin/sales": ("admin", lambda c: Req("/admin/sales", form=sale_form(c.plan))),
     "POST /admin/sales/delete": ("admin", lambda c: Req("/admin/sales/delete", form={"txn_id": str(2**63 - 1)})),
+    "POST /admin/import": ("admin", lambda c: Req("/admin/import", form={})),
     "POST /admin/refresh": ("admin", lambda c: Req("/admin/refresh", form={})),
     "POST /admin/rebuild-stats": ("admin", lambda c: Req("/admin/rebuild-stats", form={})),
 }

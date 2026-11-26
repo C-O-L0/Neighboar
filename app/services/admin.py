@@ -1,10 +1,10 @@
 """Admin sales: the record form's input rules, the actions that write, and the in-process admin state.
 
-Every action that writes (record, delete, refresh, rebuild) runs under one `threading.Lock` held in `AdminState`.
-The app runs one uvicorn worker, so the lock is process-wide. It exists because `rebuild_all_stats` resets and then
-`$merge`s outside a transaction: an admin write that committed during the rebuild could be overwritten by stats
-computed from an older read. Serialising the actions means they never overlap. Admin route handlers are plain `def`
-(thread pool), so waiting for the lock blocks only that request.
+Every action that writes (record, delete, import, refresh, rebuild) runs under one `threading.Lock` held in
+`AdminState`. The app runs one uvicorn worker, so the lock is process-wide. It exists because `rebuild_all_stats`
+resets and then `$merge`s outside a transaction: an admin write that committed during the rebuild could be
+overwritten by stats computed from an older read. Serialising the actions means they never overlap. Admin route
+handlers are plain `def` (thread pool), so waiting for the lock blocks only that request.
 
 If the PostgreSQL refresh after a committed write fails, the sale stays and `stale_since` records the time; the trends
 page shows a banner in PostgreSQL mode until a later refresh succeeds.
@@ -12,23 +12,25 @@ page shows a banner in PostgreSQL mode until a later refresh succeeds.
 
 from __future__ import annotations
 
+import csv
+import io
 import logging
 import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 
-from app.repos.dto import Figures, NewSale, SaleOutcome, SaleResult
+from app.repos.dto import Figures, ImportReport, NewSale, RejectedRow, SaleOutcome, SaleResult
 from app.services.dbmode import Timing
 from app.services.saved import Notice
 from app.services.search import MAX_AREA, MAX_BLOCK, MAX_PRICE, MAX_STREET, RESALE_TYPES, parse_month
 from app.templating import money
-from etl.clean import FLAT_MODEL_IDS, normalise_key
+from etl.clean import FLAT_MODEL_IDS, FLAT_TYPE_IDS, normalise_key
 
 log = logging.getLogger(__name__)
 
@@ -195,7 +197,7 @@ def parse_txn_id(raw: str) -> int | None:
 class Action:
     """The outcome of the last admin action, shown on /admin: a message and each step's own timing."""
 
-    kind: str  # "record", "delete", "refresh" or "rebuild"
+    kind: str  # "record", "delete", "import", "refresh" or "rebuild"
     mode: str
     notice: Notice
     timings: list[Timing] = field(default_factory=list)
@@ -321,5 +323,149 @@ def rebuild_block_stats(state: AdminState, repo) -> Action:
         blocks, ms = _timed(repo.rebuild_stats)
         notice = Notice("ok", f"Statistics rebuilt for {blocks:,} blocks with sales.")
         action = Action("rebuild", "mongo", notice, [Timing("stats rebuild ($merge)", "mongo", ms)])
+        state.last = action
+        return action
+
+
+# ----------------------------------------------------------------------- CSV import (one SAVEPOINT per row)
+
+# Import sales from a CSV file (Lec07 p.10). The file must have the header FIELDS. Each row is parsed for its types and
+# formats only, and its block looked up; the value rules (CHECKs, the price domain, trigger (a)) are left to the
+# database, so a bad row is refused by the rule itself and rolled back to its own savepoint in PostgreSQL. MongoDB has
+# no savepoints, so its repo checks each row against the same rules first and writes the valid ones in one transaction.
+IMPORT_MAX_ROWS = 200
+IMPORT_MAX_BYTES = 64 * 1024
+IMPORT_SHOWN = 20  # rejected rows listed in the notice
+_SIGNED_NUMBER = re.compile(r"-?\d{1,9}(\.\d{1,9})?", re.ASCII)
+_SIGNED_WHOLE = re.compile(r"-?\d{1,4}", re.ASCII)
+
+
+def _signed_decimal(value: str, label: str, below: Decimal, places: Decimal) -> Decimal:
+    """Any decimal (zero and negatives included) whose size fits the column, with at most `places` decimals."""
+    text = value.strip()
+    if not _SIGNED_NUMBER.fullmatch(text):
+        raise ValueError(f"{label} must be a number such as 550000.50.")
+    number = Decimal(text)
+    if abs(number) >= below:
+        raise ValueError(f"{label} must be less than {below:,} in size.")
+    if number != number.quantize(places):
+        digits = -places.as_tuple().exponent
+        raise ValueError(f"{label} must have at most {digits} decimal place{'' if digits == 1 else 's'}.")
+    return number.quantize(places)
+
+
+def _signed_whole(value: str, label: str) -> int:
+    if not _SIGNED_WHOLE.fullmatch(value.strip()):
+        raise ValueError(f"{label} must be a whole number.")
+    return int(value.strip())
+
+
+@dataclass(frozen=True)
+class ImportLine:
+    """One CSV row with its types checked. Value ranges are the database's job."""
+
+    row: int
+    block: str
+    street: str
+    sale: NewSale  # building_id is 0 until the block is looked up
+
+
+def parse_import_row(row: int, record: list[str]) -> ImportLine | str:
+    """An ImportLine, or the reason the row cannot reach the database."""
+    if len(record) != len(FIELDS):
+        return f"the row has {len(record)} fields, not {len(FIELDS)}"
+    raw = dict(zip(FIELDS, record, strict=True))
+    try:
+        block = _key(raw["block"], "Block", MAX_BLOCK)
+        street = _key(raw["street"], "Street", MAX_STREET)
+        month = parse_month(raw["month"], "Month")
+        if not MIN_YEAR <= month.year <= MAX_YEAR:
+            raise ValueError(f"Month must be in a year from {MIN_YEAR} to {MAX_YEAR}.")
+        flat_type = raw["flat_type"].strip()
+        if flat_type not in FLAT_TYPE_IDS:  # every known type: trigger (a) refuses the ones not sold on resale
+            raise ValueError("Flat type must be one of the HDB flat types.")
+        flat_model = raw["flat_model"].strip()
+        if flat_model not in FLAT_MODEL_IDS:
+            raise ValueError("Flat model must be one of the listed flat models.")
+        sale = NewSale(
+            0,
+            month,
+            flat_type,
+            flat_model,
+            _signed_whole(raw["storey_min"], "Lowest storey"),
+            _signed_whole(raw["storey_max"], "Highest storey"),
+            _signed_decimal(raw["floor_area_sqm"], "Floor area", Decimal("10000"), AREA_PLACES),
+            _signed_whole(raw["remaining_lease_months"], "Remaining lease (months)"),
+            _signed_decimal(raw["resale_price"], "Resale price", MAX_PRICE, PRICE_PLACES),
+        )
+    except ValueError as exc:
+        return str(exc)
+    return ImportLine(row, block, street, sale)
+
+
+def read_import_csv(data: bytes) -> tuple[list[ImportLine], list[RejectedRow], str | None]:
+    """Parsed rows, rows refused before any database, and an error for the whole file (None if it can be read)."""
+    if len(data) > IMPORT_MAX_BYTES:
+        return [], [], f"The file is larger than {IMPORT_MAX_BYTES // 1024} KB."
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return [], [], "The file must be UTF-8 text (CSV)."
+    records = list(csv.reader(io.StringIO(text)))
+    if not records or [h.strip() for h in records[0]] != list(FIELDS):
+        return [], [], "The first line must be the header: " + ",".join(FIELDS) + "."
+    body = [r for r in records[1:] if any(cell.strip() for cell in r)]
+    if not body:
+        return [], [], "The file has no rows after the header."
+    if len(body) > IMPORT_MAX_ROWS:
+        return [], [], f"The file has {len(body)} rows; at most {IMPORT_MAX_ROWS} can be imported at once."
+    lines, rejected = [], []
+    for i, record in enumerate(body, start=1):
+        parsed = parse_import_row(i, record)
+        if isinstance(parsed, str):
+            rejected.append(RejectedRow(i, parsed))
+        else:
+            lines.append(parsed)
+    return lines, rejected, None
+
+
+def _import_notice(report: ImportReport, total: int, mode: str, refresh_failed: bool) -> Notice:
+    where = "one transaction with a savepoint per row" if mode == "pg" else "one transaction, rows checked first"
+    text = f"Imported {len(report.accepted)} of {total} rows ({where})."
+    if report.rejected:
+        shown = "; ".join(f"row {r.row}: {r.reason}" for r in report.rejected[:IMPORT_SHOWN])
+        more = len(report.rejected) - IMPORT_SHOWN
+        text += f" Rejected {len(report.rejected)}: {shown}" + (f"; and {more} more." if more > 0 else ".")
+    if refresh_failed:
+        text += " The town figures refresh failed, so the town figures are stale until the next successful refresh."
+    return Notice("bad" if report.rejected or refresh_failed else "ok", text)
+
+
+def import_sales(state: AdminState, mode: str, repo, data: bytes) -> Action:
+    """POST /admin/import: rows that pass commit together; each failed row is reported with its reason."""
+    lines, early, error = read_import_csv(data)
+    if error is not None:
+        action = Action("import", mode, Notice("bad", error))
+        state.last = action
+        return action
+    with state.lock:
+        started = time.perf_counter_ns()
+        rows, rejected = [], list(early)
+        for line in lines:
+            ref = repo.find_building(line.block, line.street)
+            if ref is None:
+                rejected.append(RejectedRow(line.row, "there is no such block"))
+            else:
+                rows.append((line.row, replace(line.sale, building_id=ref.building_id)))
+        lookup_ms = (time.perf_counter_ns() - started) / 1e6
+        report, write_ms = _timed(repo.import_sales, rows)
+        timings = [Timing("import: block lookups", mode, lookup_ms), Timing("import sales (write)", mode, write_ms)]
+        refresh_failed = False
+        if mode == "pg" and report.accepted:
+            ok, refresh_ms = _refresh_pg(state, repo)
+            refresh_failed = not ok
+            timings.append(Timing("town figures refresh", mode, refresh_ms))
+        merged = ImportReport(report.accepted, sorted([*rejected, *report.rejected], key=lambda r: r.row))
+        action = Action("import", mode, _import_notice(merged, len(lines) + len(early), mode, refresh_failed), timings)
         state.last = action
         return action

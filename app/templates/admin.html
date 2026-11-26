@@ -90,6 +90,16 @@
 </section>
 </div>
 
+<section class="card admin-card" aria-labelledby="import-h">
+<h2 id="import-h">Import sales from a CSV file</h2>
+<p class="hint">{% if db_mode == 'pg' %}One transaction with a savepoint per row: a row that breaks a rule is rolled back to its savepoint and listed, and the good rows commit together.{% else %}One transaction: each row is checked against the same rules first, and the good rows are written together.{% endif %} At most {{ import_max_rows }} rows. The first line must be the header <code>{{ import_header }}</code>; months look like 2025-01.</p>
+<form method="post" action="/admin/import?db={{ db_mode }}" enctype="multipart/form-data" class="admin-form single">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="field"><label for="import-file">CSV file</label><input id="import-file" name="file" type="file" accept=".csv,text/csv" required></div>
+  <div class="form-end"><button type="submit">Import sales</button></div>
+</form>
+</section>
+
 <section class="card" aria-labelledby="derived-h">
 <h2 id="derived-h">Derived statistics</h2>
 {% if db_mode == 'pg' %}
