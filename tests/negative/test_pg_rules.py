@@ -3,8 +3,9 @@
 Every case follows the baseline method: it first shows that a row is accepted, then changes exactly one value
 (or, for the cap trigger, the one thing that makes the row the 51st), so the error can only come from the rule
 under test. Each write uses the identity that could otherwise write the table (app_rw, app_admin or the schema
-owner) and is rolled back. Case ids are the rule keys of tests/negative/rules.py; a rule with several clauses
-that MongoDB splits has one case per clause, `<key>#<clause>`.
+owner; sales are written by the owner, and through v_admin_sale by app_admin) and is rolled back. Case ids are
+the rule keys of tests/negative/rules.py; a rule with several clauses that MongoDB splits has one case per clause,
+`<key>#<clause>`.
 """
 
 from __future__ import annotations
@@ -43,7 +44,8 @@ IDENTITY = {
     "building": "pg_owner",
     "building_flat_supply": "pg_owner",
     "hawker_centre": "pg_owner",
-    "resale_transaction": "pg_admin",
+    "resale_transaction": "pg_owner",  # app_admin writes sales only through v_admin_sale (008)
+    "v_admin_sale": "pg_admin",
     "buyer": "pg_rw",
     "saved_building": "pg_rw",
     "household": "pg_rw",
@@ -380,6 +382,9 @@ case(
 )
 case(R + "price_positive", spec("resale_transaction", sale, {"resale_price": Decimal("0")}))
 case(R + "resale_transaction_source_check", spec("resale_transaction", sale, {"source": "other"}))
+# v_admin_sale WITH CHECK OPTION: app_admin's way to write a sale. A baseline admin sale goes in through the view; the
+# same sale marked as loaded (source = 'snapshot') is a row the view would not show, so it is refused.
+case("pg:v_admin_sale.check_option", spec("v_admin_sale", sale, {"source": "snapshot"}))
 case(R + "storey_band#storey_min:minimum", spec("resale_transaction", sale, {"storey_min": 0}))
 case(R + "storey_band#storey_min:maximum", spec("resale_transaction", sale, {"storey_min": 61}))
 case(R + "storey_band#storey_max:minimum", spec("resale_transaction", sale, {"storey_max": 0}))
@@ -550,6 +555,9 @@ def expect_error(err: psycopg.Error, rule: dict, spec_: Spec) -> None:
     elif kind == "n":
         assert err.sqlstate == "23502"
         assert (diag.table_name, diag.column_name) == (rule["table"], rule["column"])
+    elif kind == "view":  # WITH CHECK OPTION
+        assert err.sqlstate == "44000"
+        assert f'check option for view "{rule["table"]}"' in diag.message_primary
     elif kind == "trigger":
         assert err.sqlstate == "23514"
         assert spec_.message and re.search(spec_.message, diag.message_primary)

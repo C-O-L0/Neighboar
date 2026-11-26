@@ -1,5 +1,9 @@
 """Admin sale writes in PostgreSQL (app_admin only): record, delete, list, and the town-figures refresh.
 
+app_admin writes sales only through v_admin_sale (008_admin_sale_view.sql), an updatable view over resale_transaction
+WHERE source = 'admin' WITH CHECK OPTION (Lec03 p.38): an insert must be an admin sale, and a delete reaches admin
+sales only, so a loaded (snapshot) sale is NOT_FOUND here.
+
 A write is one transaction on an autocommit connection (`conn.transaction()` issues a real BEGIN). Trigger (a)
 (`check_resale_transaction`) runs inside the INSERT. The materialised view is refreshed by `refresh()`, a separate
 statement after the commit, so the service can time it on its own and a failed refresh leaves the sale committed.
@@ -15,14 +19,14 @@ from etl.clean import FLAT_MODEL_IDS, FLAT_TYPE_IDS
 
 _FIND_BUILDING = "SELECT building_id, block, street FROM building WHERE block = %s AND street = %s"
 _INSERT = """
-INSERT INTO resale_transaction
+INSERT INTO v_admin_sale
     (building_id, flat_type_id, flat_model_id, txn_month, storey_min, storey_max,
      floor_area_sqm, remaining_lease_months, resale_price, source)
 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'admin')
 RETURNING txn_id
 """
-_DELETE = "DELETE FROM resale_transaction WHERE txn_id = %s RETURNING building_id"
-_BUILDING_OF = "SELECT building_id FROM resale_transaction WHERE txn_id = %s"
+_DELETE = "DELETE FROM v_admin_sale WHERE txn_id = %s RETURNING building_id"
+_BUILDING_OF = "SELECT building_id FROM v_admin_sale WHERE txn_id = %s"
 _FIGURES = """
 SELECT (SELECT count(*) FROM resale_transaction),
        count(*),

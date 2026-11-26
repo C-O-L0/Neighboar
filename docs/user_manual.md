@@ -159,7 +159,7 @@ Your account shows your email, name, when you joined and when you were last acti
 
 ![The admin page](images/manual/11-admin.png)
 
-Administrators (section 8) open Admin from the account menu. Record a sale adds a resale sale and Delete a sale removes one by its id. Each form says which database it writes to. Simulate failure makes the write fail just before it commits, to show that the whole change is rolled back and nothing is left half done. In PostgreSQL the town figures are refreshed in a separate step after each change, and Refresh town figures runs that step again by hand; in MongoDB the block's figures are updated in the same transaction.
+Administrators (section 8) open Admin from the account menu. Record a sale adds a resale sale and Delete a sale removes one by its id. Only sales recorded through Admin can be deleted; a sale loaded from the HDB snapshot is reported as not found and stays (in PostgreSQL the admin account writes sales only through the view `v_admin_sale`, which shows admin sales only). Each form says which database it writes to. Simulate failure makes the write fail just before it commits, to show that the whole change is rolled back and nothing is left half done. In PostgreSQL the town figures are refreshed in a separate step after each change, and Refresh town figures runs that step again by hand; in MongoDB the block's figures are updated in the same transaction.
 
 ### 7.9 Demo mode: compare the two databases
 

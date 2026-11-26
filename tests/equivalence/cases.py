@@ -342,7 +342,7 @@ class AdminPlan:
     flat_type: str
     flat_model: str
     month: date
-    snapshot_txn_id: int  # A's oldest loaded sale, the one the script deletes
+    snapshot_txn_id: int  # A's oldest loaded sale, which the script tries (and fails) to delete as admin
 
 
 def admin_plan(conn) -> AdminPlan:

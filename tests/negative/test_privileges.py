@@ -36,7 +36,8 @@ def _readable(extra_rw: frozenset = NONE, extra_admin: frozenset = NONE) -> dict
 
 # Relations: every table, view and materialised view the owner creates gives the three roles SELECT (default
 # privileges in db/migrate.py). Accounts, saved blocks and households are writable by app_rw and app_admin; sales
-# only by app_admin; the migration log is closed to all three (005_grants.sql, 006_households.sql).
+# only by app_admin, and only through v_admin_sale (INSERT and DELETE, 008_admin_sale_view.sql); the migration log
+# is closed to all three (005_grants.sql, 006_households.sql).
 RELATIONS: dict[str, dict[str, frozenset]] = {
     "town": _readable(),
     "flat_type": _readable(),
@@ -44,7 +45,7 @@ RELATIONS: dict[str, dict[str, frozenset]] = {
     "building": _readable(),
     "building_flat_supply": _readable(),
     "hawker_centre": _readable(),
-    "resale_transaction": _readable(extra_admin=DML),
+    "resale_transaction": _readable(),  # app_admin writes sales only through v_admin_sale (008_admin_sale_view.sql)
     "buyer": _readable(extra_rw=DML),
     "saved_building": _readable(extra_rw=DML),
     "household": _readable(extra_rw=DML),
@@ -56,6 +57,7 @@ RELATIONS: dict[str, dict[str, frozenset]] = {
     "v_building_units": _readable(),
     "v_town_year_stats": _readable(),
     "mv_town_month_stats": _readable(),
+    "v_admin_sale": _readable(extra_admin=frozenset({"INSERT", "DELETE"})),
 }
 
 # Sequences: only the three that the app's own inserts draw from. Nobody writes building ids at runtime.
@@ -195,6 +197,10 @@ PG_DENIED = [
     ("app_ro", "INSERT INTO household_invitation (inviter_id, invitee_id) VALUES (-1, -2)"),
     ("app_ro", "SELECT nextval('household_household_id_seq')"),
     ("app_admin", "TRUNCATE household"),
+    ("app_admin", "DELETE FROM resale_transaction WHERE txn_id = -1"),
+    ("app_admin", "UPDATE resale_transaction SET resale_price = resale_price WHERE txn_id = -1"),
+    ("app_admin", "INSERT INTO resale_transaction (txn_id) VALUES (-1)"),
+    ("app_admin", "UPDATE v_admin_sale SET resale_price = resale_price WHERE txn_id = -1"),
     ("app_ro", "CREATE TABLE privilege_probe (x int)"),
 ]
 
@@ -212,7 +218,7 @@ def test_the_permitted_writes_are_not_refused(pg_rw, pg_admin):
     """The other side of the grid: a statement each writer may run reaches the table (no rows match)."""
     assert pg_rw.execute("DELETE FROM saved_building WHERE buyer_id = -1").rowcount == 0
     assert pg_rw.execute("UPDATE buyer SET is_admin = is_admin WHERE buyer_id = -1").rowcount == 0
-    assert pg_admin.execute("DELETE FROM resale_transaction WHERE txn_id = -1").rowcount == 0
+    assert pg_admin.execute("DELETE FROM v_admin_sale WHERE txn_id = -1").rowcount == 0
     assert pg_rw.execute("DELETE FROM household_member WHERE buyer_id = -1").rowcount == 0
     assert pg_rw.execute("UPDATE household_saved SET note = note WHERE household_id = -1").rowcount == 0
     pg_rw.rollback()

@@ -31,6 +31,12 @@ class _Stop(Exception):
         self.result = result
 
 
+def _admin_sale(txn_id: int) -> dict:
+    """An admin-recorded sale by id. Admins delete only these, as PostgreSQL's v_admin_sale allows (MongoDB has no
+    updatable views, so the repo filters on source)."""
+    return {"_id": txn_id, "source": "admin"}
+
+
 def predates_completion(txn_month, year_completed: int | None) -> str | None:
     """The trigger (a) message when the sale's year is before the block's completion year, else None."""
     if year_completed is not None and txn_month.year < year_completed:
@@ -125,7 +131,7 @@ class MongoAdminRepo:
     def delete(self, txn_id: int, simulate_failure: bool = False) -> SaleResult:
         before = None
         if simulate_failure:
-            doc = self.db.resale_transactions.find_one({"_id": txn_id}, {"building_id": 1})
+            doc = self.db.resale_transactions.find_one(_admin_sale(txn_id), {"building_id": 1})
             if doc is None:
                 return SaleResult(SaleOutcome.NOT_FOUND)
             before = self.figures(doc["building_id"])
@@ -133,11 +139,11 @@ class MongoAdminRepo:
 
         def work(session) -> SaleResult:
             nonlocal building_id
-            doc = self.db.resale_transactions.find_one({"_id": txn_id}, {"building_id": 1}, session=session)
+            doc = self.db.resale_transactions.find_one(_admin_sale(txn_id), {"building_id": 1}, session=session)
             if doc is None:
                 raise _Stop(SaleResult(SaleOutcome.NOT_FOUND))
             building_id = doc["building_id"]
-            self.db.resale_transactions.delete_one({"_id": txn_id}, session=session)
+            self.db.resale_transactions.delete_one(_admin_sale(txn_id), session=session)
             self._update_profile(building_id, session)
             if simulate_failure:
                 raise _Stop(SaleResult(SaleOutcome.OK, txn_id, before=before))

@@ -81,7 +81,7 @@
 {% endif %}
 <form method="post" action="/admin/sales/delete?db={{ db_mode }}" class="admin-form single">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <div class="field"><label for="txn_id">Sale id <span class="optional">(any sale, including loaded ones)</span></label><input id="txn_id" name="txn_id" maxlength="19" inputmode="numeric" required></div>
+  <div class="field"><label for="txn_id">Sale id <span class="optional">(a sale recorded through Admin; loaded sales cannot be deleted)</span></label><input id="txn_id" name="txn_id" maxlength="19" inputmode="numeric" required></div>
   <div class="form-end">
     <label class="check" for="sim-delete"><input id="sim-delete" type="checkbox" name="simulate_failure" value="1"> Simulate failure (rollback demonstration)</label>
     <button type="submit">Delete sale</button>

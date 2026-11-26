@@ -107,7 +107,10 @@ def test_scripted_sequence_leaves_both_databases_equivalent(
 
     a, b = pg.delete(sales["s2"]), mongo.delete(idmap[sales["s2"]])  # each database deletes its own id for s2
     assert comparable(a) == comparable(b) == (SaleOutcome.OK, None, False)
-    both("delete", plan.snapshot_txn_id, False)
+    # Admins delete only admin sales (v_admin_sale WITH CHECK OPTION; MongoDB filters on source): a loaded sale
+    # is not found in either database and stays.
+    a, b = both("delete", plan.snapshot_txn_id, False)
+    assert a.outcome is b.outcome is SaleOutcome.NOT_FOUND
     a, _ = both("delete", 2**63 - 1, False)
     assert a.outcome is SaleOutcome.NOT_FOUND
     pg.refresh()  # settle
@@ -125,7 +128,7 @@ def test_scripted_sequence_leaves_both_databases_equivalent(
         pg_rows = translate_rows(all_search_rows(PgSearchRepo(pg_conn), block, street), idmap)
         assert_equivalent(pg_rows, all_search_rows(MongoSearchRepo(mongo_db), block, street), path="search")
     rows = all_search_rows(PgSearchRepo(pg_conn), plan.a_block, plan.a_street)
-    assert plan.snapshot_txn_id not in {r.txn_id for r in rows}
+    assert plan.snapshot_txn_id in {r.txn_id for r in rows}  # the loaded sale was not deleted
 
 
 def test_the_form_quantizes_so_mongodb_keeps_the_scale_of_postgresql(repos, pg_conn, admin_mongo_db, admin_cleanup):
@@ -158,7 +161,7 @@ def test_trigger_a_rejects_a_non_resale_type_written_directly_in_both_databases(
     total_pg = pg_conn.execute("SELECT count(*) FROM resale_transaction").fetchone()[0]
     with pytest.raises(psycopg.errors.CheckViolation), settle.transaction():
         settle.execute(
-            "INSERT INTO resale_transaction (building_id, flat_type_id, flat_model_id, txn_month, storey_min,"
+            "INSERT INTO v_admin_sale (building_id, flat_type_id, flat_model_id, txn_month, storey_min,"
             " storey_max, floor_area_sqm, remaining_lease_months, resale_price, source)"
             " VALUES (%s, %s, 1, %s, 1, 2, 90.0, 600, 500000.00, 'admin')",
             (plan.a_id, FLAT_TYPE_IDS["STUDIO APARTMENT"], plan.month),
