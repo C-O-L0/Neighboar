@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block title %}Town rankings · Neighboar{% endblock %}
+{% block content %}
+<header class="results-head">
+  <h1>Which towns cost the most?</h1>
+  <p class="lede">Rank the towns by the typical price of a flat type in one year, against the typical price across Singapore.</p>
+</header>
+{% if errors %}
+<div class="bad" role="alert">
+  <p>Please correct the following.</p>
+  <ul>
+    {% for e in errors %}<li>{{ e }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+<form method="get" action="/rankings" class="card trend-form">
+  <div class="field">
+    <label for="year">Year</label>
+    <select id="year" name="year">
+      <option value="">Choose a year</option>
+      {% for y in years %}<option value="{{ y }}"{% if f.year == y|string %} selected{% endif %}>{{ y }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="flat_type">{{ ui.term('Flat type', 'flat-type') }} <span class="optional">(optional)</span></label>
+    <select id="flat_type" name="flat_type">
+      <option value="">All flat types</option>
+      {% for t in flat_types %}<option value="{{ t }}"{% if f.flat_type == t %} selected{% endif %}>{{ t|flat_label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-actions"><button type="submit">Show rankings</button></div>
+</form>
+
+{% if groups is not none %}
+{% for flat_type, rows in groups %}
+<h2>{{ flat_type|flat_label }} in {{ q.year }}</h2>
+<div class="table-wrap">
+<table class="rankings">
+  <caption>Towns by typical price for {{ flat_type|flat_label }} in {{ q.year }}, highest first</caption>
+  <thead><tr><th>Rank</th><th>Town</th><th>Sales</th><th>{{ ui.term('Typical price', 'typical-price') }}</th><th>Average per sqm</th><th>Island typical price</th><th>Above the island</th></tr></thead>
+  <tbody>
+    {% for r in rows %}
+    <tr><td data-label="Rank">{{ r.rank }}</td><td data-label="Town">{{ r.town|proper }}</td><td data-label="Sales">{{ r.n }}{{ ui.few(r.n, few_sales) }}</td><td data-label="Typical price">{{ r.median_price|money }}</td><td data-label="Average per sqm">{{ r.avg_psm|money }}</td><td data-label="Island typical price">{{ r.island_median|money }}</td><td data-label="Above the island">{{ 'Yes' if r.beats_island else 'No' }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endfor %}
+{% if not groups %}
+<p>No sales match.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

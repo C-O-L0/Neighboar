@@ -76,13 +76,13 @@ def test_health_and_the_benchmark(client):
     assert client.get("/demo/charts/..%2Fsummary.svg").status_code == 404
 
 
-@pytest.mark.parametrize("old,new", [("/health", "/demo"), ("/rankings?year=2022", "/"), ("/food", "/")])
+@pytest.mark.parametrize("old,new", [("/health", "/demo"), ("/food", "/")])
 def test_retired_pages_redirect(client, old, new):
     resp = client.get(old, follow_redirects=False)
     assert resp.status_code == 308 and resp.headers["location"] == new
 
 
-def test_the_demo_bar_links_here_and_the_menu_lost_rankings_and_food(client):
+def test_the_demo_bar_links_here_and_the_menu_has_rankings_but_not_food(client):
     page = client.get("/").text
     assert '<a class="demo-link" href="/demo">Behind the scenes</a>' in page
-    assert 'href="/rankings"' not in page and 'href="/food"' not in page
+    assert 'href="/rankings"' in page and 'href="/food"' not in page

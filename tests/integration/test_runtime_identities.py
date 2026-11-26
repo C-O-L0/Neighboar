@@ -153,7 +153,7 @@ ROUTES: dict[str, tuple[str, Callable[[SimpleNamespace], Req]]] = {
     "GET /demo/charts/{name}.svg": ("anon", lambda c: Req("/demo/charts/latency_by_case.svg")),
     "GET /search": ("buyer", lambda c: Req("/search", {"town": "BISHAN"})),
     "GET /trends": ("buyer", lambda c: Req("/trends", {"town": "BISHAN", "flat_type": "4 ROOM"})),
-    "GET /rankings": ("anon", lambda c: Req("/rankings")),
+    "GET /rankings": ("anon", lambda c: Req("/rankings", {"year": "2022", "flat_type": "4 ROOM"})),
     "GET /register": ("anon", lambda c: Req("/register")),
     "POST /register": ("anon", lambda c: Req("/register", form={"email": c.new_email, "password": PASSWORD})),
     "GET /login": ("anon", lambda c: Req("/login")),
