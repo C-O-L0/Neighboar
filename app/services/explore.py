@@ -30,7 +30,8 @@ MAX_PAGE = 10000
 LEASE_YEARS = 99  # every HDB lease
 MAX_AREA = Decimal("300")
 MAX_ID = 2**31 - 1  # building ids are PostgreSQL INT
-FIELDS = ("flat_type", "budget", "town", "place", "radius", "min_lease", "min_area", "page")
+FIELDS = ("flat_type", "budget", "town", "place", "radius", "min_lease", "min_area", "hawker", "page")
+HAWKER_RADII_M = (500, 1000, 2000)  # "an open hawker centre within D metres" (PR section 1, food access)
 LABELS = {
     "flat_type": "Flat type",
     "budget": "Budget",
@@ -39,6 +40,7 @@ LABELS = {
     "radius": "Distance",
     "min_lease": "Lease left",
     "min_area": "Floor area",
+    "hawker": "Hawker centre",
     "page": "Page",
 }
 
@@ -148,6 +150,7 @@ class BlocksQuery(FitQuery):
     radius: int = 2000
     min_lease: int | None = None
     min_area: Decimal | None = None
+    hawker: int | None = None  # metres to the nearest open hawker centre, at most
     page: int = 1
 
     @field_validator("town", mode="before")
@@ -191,6 +194,14 @@ class BlocksQuery(FitQuery):
             raise ValueError("Floor area must be a number of square metres from 1 to 300.")
         return area
 
+    @field_validator("hawker", mode="before")
+    @classmethod
+    def _hawker(cls, v):
+        d = int(v.strip()) if isinstance(v, str) and v.strip() in {str(r) for r in HAWKER_RADII_M} else v
+        if not isinstance(d, int) or isinstance(d, bool) or d not in HAWKER_RADII_M:
+            raise ValueError("Hawker centre distance must be 500 m, 1 km or 2 km.")
+        return d
+
     @field_validator("page", mode="before")
     @classmethod
     def _page(cls, v):
@@ -213,6 +224,7 @@ class BlockFilter:
     radius_m: int = 2000
     min_lease_year: int | None = None  # the block's lease must start in this year or later
     min_area: Decimal | None = None
+    hawker_m: int | None = None  # an open hawker centre within this many metres (None: no food filter)
     page: int = 1
 
     @property
@@ -231,5 +243,6 @@ def block_filter(q: BlocksQuery, window: Window) -> BlockFilter:
         radius_m=q.radius,
         min_lease_year=min_year,
         min_area=q.min_area,
+        hawker_m=q.hawker,
         page=q.page,
     )

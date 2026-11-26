@@ -475,6 +475,8 @@ class BlockFit:
     distance_m: Decimal | None = field(default=None, metadata={"tol": DISTANCE_TOL})
     latitude: Decimal | None = None  # 6 dp; None for a block without coordinates (it has no map pin)
     longitude: Decimal | None = None
+    # Metres to the nearest open hawker centre, set only when the food filter is on (BlockFilter.hawker_m).
+    hawker_distance_m: Decimal | None = field(default=None, metadata={"tol": DISTANCE_TOL})
 
 
 @dataclass(frozen=True)

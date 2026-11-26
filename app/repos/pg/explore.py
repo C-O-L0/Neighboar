@@ -16,9 +16,10 @@ from decimal import Decimal
 from psycopg import Connection, sql
 
 from app.repos.dto import BlockFit, BlockFitPage, FlatTypeRange, FlatTypeRecent, TownBaseline, TownFit
+from app.repos.pg.food import _DIST as HAWKER_DIST
 from app.repos.pg.places import DISTANCE
 from app.services.explore import PAGE_SIZE, BlockFilter, Window
-from app.services.food import round_metres
+from app.services.food import EXCLUDED_STATUS, round_metres
 from app.services.search import RESALE_TYPES
 from etl.clean import FLAT_TYPE_IDS, TOWN_IDS
 
@@ -114,15 +115,17 @@ per_block AS (
 ),
 fits AS (
     SELECT p.building_id, b.block, b.street, tw.name AS town, p.n, p.median_price, p.storey_sum,
-           p.area_median, b.lease_commence_year AS lease_year, {distance} AS distance, b.latitude, b.longitude
+           p.area_median, b.lease_commence_year AS lease_year, {distance} AS distance, b.latitude, b.longitude,
+           {hawker} AS hawker_distance
     FROM per_block p
     JOIN building b ON b.building_id = p.building_id
     JOIN town tw ON tw.town_id = b.town_id
     {origin_join}
+    {hawker_join}
     WHERE p.median_price <= %(budget)s{filters}
 )
 SELECT c.total, r.building_id, r.block, r.street, r.town, r.n, r.median_price, r.storey_sum, r.area_median,
-       r.lease_year, r.distance, r.latitude, r.longitude
+       r.lease_year, r.distance, r.latitude, r.longitude, r.hawker_distance
 FROM (SELECT count(*)::int AS total FROM fits) c
 LEFT JOIN LATERAL (
     SELECT * FROM fits ORDER BY {order} LIMIT %(limit)s OFFSET %(offset)s
@@ -134,6 +137,13 @@ _ORIGIN = sql.SQL(
     "o AS (SELECT latitude, longitude FROM building WHERE building_id = %(place)s AND latitude IS NOT NULL),"
 )
 _DISTANCE_SQL = sql.SQL(DISTANCE)
+# Food access: the nearest open hawker centre to block b (Haversine as app/repos/pg/food.py), one LATERAL probe per
+# block that already fits the budget; the filter keeps blocks whose nearest centre is within hawker_m metres.
+_HAWKER_JOIN = sql.SQL(
+    """CROSS JOIN LATERAL (
+        SELECT {dist} AS d FROM hawker_centre h WHERE h.status <> %(hawker_status)s ORDER BY d LIMIT 1
+    ) hk"""
+).format(dist=sql.SQL(HAWKER_DIST))
 
 
 def _blocks_statement(f: BlockFilter) -> tuple[sql.Composed, dict]:
@@ -166,11 +176,18 @@ def _blocks_statement(f: BlockFilter) -> tuple[sql.Composed, dict]:
         )
         params["place"], params["radius"] = f.place, f.radius_m
         order, order_r = sql.SQL("distance, building_id"), sql.SQL("r.distance, r.building_id")
+    hawker, hawker_join = sql.SQL("NULL::double precision"), sql.SQL("")
+    if f.hawker_m is not None:
+        hawker, hawker_join = sql.SQL("hk.d"), _HAWKER_JOIN
+        filters.append(sql.SQL(" AND b.latitude IS NOT NULL AND hk.d <= %(hawker_m)s"))
+        params["hawker_status"], params["hawker_m"] = EXCLUDED_STATUS, f.hawker_m
     statement = _BLOCKS.format(
         origin=origin,
         town_join=town_join,
         distance=distance,
         origin_join=origin_join,
+        hawker=hawker,
+        hawker_join=hawker_join,
         filters=sql.Composed(filters),
         order=order,
         order_r=order_r,
@@ -207,7 +224,13 @@ class PgExploreRepo:
         statement, params = _blocks_statement(f)
         rows = self.conn.execute(statement, params).fetchall()  # one statement: one snapshot
         blocks = [
-            BlockFit(*r[1:10], None if r[10] is None else round_metres(r[10]), r[11], r[12])
+            BlockFit(
+                *r[1:10],
+                None if r[10] is None else round_metres(r[10]),
+                r[11],
+                r[12],
+                None if r[13] is None else round_metres(r[13]),
+            )
             for r in rows
             if r[1] is not None
         ]

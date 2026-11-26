@@ -93,7 +93,7 @@
     <span class="hint">{{ 'nearest first' if place and place.located else 'cheapest typical price first' }}</span>
   </div>
 
-  <details class="filters"{% if q.min_lease or q.min_area %} open{% endif %}>
+  <details class="filters"{% if q.min_lease or q.min_area or q.hawker %} open{% endif %}>
     <summary>More filters</summary>
     <form method="get" action="/explore" class="filter-form">
       <input type="hidden" name="db" value="{{ db_mode }}">
@@ -117,6 +117,14 @@
       <div class="field">
         <label for="f-area">Floor area, at least (sqm)</label>
         <input id="f-area" name="min_area" value="{{ values.min_area or '' }}" inputmode="decimal" maxlength="5" placeholder="Any">
+      </div>
+      <div class="field">
+        <label for="f-hawker">Open hawker centre within</label>
+        <select id="f-hawker" name="hawker">
+          <option value="">Any distance</option>
+          {% for d in hawker_radii %}<option value="{{ d }}"{% if q.hawker == d %} selected{% endif %}>{{ '%d m' % d if d < 1000 else '%d km' % (d // 1000) }}</option>
+          {% endfor %}
+        </select>
       </div>
       {% if place and place.located %}
       <div class="field">
@@ -143,6 +151,7 @@
           {{ b.town|proper }} · {{ b.n }} sale{{ '' if b.n == 1 else 's' }}{{ ui.few(b.n, few_sales) }}
           {% if row.lease_left is not none %} · <span class="nowrap">about {{ row.lease_left }} years lease left</span>{% endif %}
           {% if place and b.building_id == place.building_id %} · your chosen block{% elif b.distance_m is not none %} · <span class="nowrap">{{ b.distance_m|distance }} away</span>{% endif %}
+          {% if b.hawker_distance_m is not none %} · <span class="nowrap">open hawker centre {{ b.hawker_distance_m|distance }} away</span>{% endif %}
         </span>
       </div>
       {{ ui.tag_list(row.tags, b.town|proper) }}
@@ -170,7 +179,7 @@
   {% elif total %}
   <p>No blocks on this page. <a href="{{ link(page=None) }}">Back to the first page</a>.</p>
   {% else %}
-  <p class="empty">No block's typical {{ adj }} price is within {{ q.budget|money }}{% if q.min_lease or q.min_area %} with these filters{% endif %}.</p>
+  <p class="empty">No block's typical {{ adj }} price is within {{ q.budget|money }}{% if q.min_lease or q.min_area or q.hawker %} with these filters{% endif %}.</p>
   {% endif %}
 </section>
 {% endblock %}
