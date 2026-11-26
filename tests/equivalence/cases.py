@@ -59,6 +59,9 @@ class Case:
     mongo_call: Callable[[Any, dict], Any]
     params: Callable[[Any], list[dict]]
     writes: bool = False  # True for a case that writes; bench/verify.py never runs those on benchmark data
+    # True when the PostgreSQL call reads buyer.password_hash. app_ro, the identity bench/verify.py reads as, has no
+    # SELECT on buyer (009_buyer_public.sql: it reads v_buyer_public), so verify skips these; the tests run them.
+    reads_secrets: bool = False
 
 
 def is_sample(conn) -> bool:
@@ -260,7 +263,7 @@ def _mongo_rank(db, p):
 # Synthetic buyers (etl/synth_buyers.py): ids 1 to 200 exist in both databases. Accounts compare
 # equal ignoring password_hash (a separate test checks the hashes), saves compare including saved_at.
 def buyer_params(conn) -> list[dict]:
-    rows = conn.execute("SELECT buyer_id FROM buyer WHERE buyer_id <= 200 ORDER BY buyer_id").fetchall()
+    rows = conn.execute("SELECT buyer_id FROM v_buyer_public WHERE buyer_id <= 200 ORDER BY buyer_id").fetchall()
     return [{"buyer_id": r[0]} for r in rows]
 
 
@@ -567,7 +570,7 @@ CASES: list[Case] = [
     Case(name="search_edges", pg_call=_pg_search, mongo_call=_mongo_search, params=search_edge_params),
     Case(name="trends", pg_call=_pg_trend, mongo_call=_mongo_trend, params=trend_params),
     Case(name="rankings", pg_call=_pg_rank, mongo_call=_mongo_rank, params=ranking_params),
-    Case(name="accounts", pg_call=_pg_account, mongo_call=_mongo_account, params=buyer_params),
+    Case(name="accounts", pg_call=_pg_account, mongo_call=_mongo_account, params=buyer_params, reads_secrets=True),
     Case(
         name="saved",
         pg_call=lambda conn, p: PgSavedRepo(conn).list(p["buyer_id"]),

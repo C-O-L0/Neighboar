@@ -4,6 +4,7 @@ Every write is one transaction that first locks the buyer rows it involves, in b
 about the same people queue instead of interleaving (and cannot deadlock). The schema enforces the rest: one
 household per buyer (household_member's primary key), at most two members (seat 1 or 2, unique), one
 invitation per inviter, no personal saves for a member (trigger d) and at most 50 shared blocks (trigger c).
+The read-only queries name people through v_buyer_public (009_buyer_public.sql), which has no password_hash.
 """
 
 from __future__ import annotations
@@ -36,15 +37,15 @@ SELECT h.household_id, b.buyer_id, b.email, b.display_name, m.seat,
 FROM household_member me
 JOIN household h ON h.household_id = me.household_id
 JOIN household_member m ON m.household_id = h.household_id
-JOIN buyer b ON b.buyer_id = m.buyer_id
+JOIN v_buyer_public b ON b.buyer_id = m.buyer_id
 WHERE me.buyer_id = %s
 ORDER BY m.seat
 """
 _INVITATIONS = """
 SELECT i.inviter_id, a.email, a.display_name, i.invitee_id, e.email, e.display_name, i.created_at
 FROM household_invitation i
-JOIN buyer a ON a.buyer_id = i.inviter_id
-JOIN buyer e ON e.buyer_id = i.invitee_id
+JOIN v_buyer_public a ON a.buyer_id = i.inviter_id
+JOIN v_buyer_public e ON e.buyer_id = i.invitee_id
 WHERE i.inviter_id = %(buyer)s OR i.invitee_id = %(buyer)s
 ORDER BY i.created_at, i.inviter_id
 """

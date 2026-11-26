@@ -187,7 +187,8 @@ def mongo_fingerprint(db: Database) -> dict[str, Any]:
             "count": count,
             "sha256": digest.hexdigest(),
             "options": _jsonable(options[name]),
-            "indexes": _jsonable(coll.index_information()),
+            # A view (buyers_public) has no indexes of its own, and listIndexes on it fails.
+            "indexes": {} if "viewOn" in options[name] else _jsonable(coll.index_information()),
         }
     return out
 

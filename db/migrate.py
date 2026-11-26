@@ -9,9 +9,9 @@ Steps, in order:
   3. PostgreSQL (as neighboar_owner via SET ROLE): apply db/postgres/*.sql in
      name order, recording each file and its checksum in schema_migration.
   4. MongoDB (as root): create or update custom roles and users, then apply
-     collection validators from db/mongo/validators/*.json and create the
-     indexes of the collections the app creates at run time (households,
-     invitations).
+     collection validators from db/mongo/validators/*.json, create the read-only
+     views (MONGO_VIEWS), and create the indexes of the collections the app
+     creates at run time (households, invitations).
 
 Runs automatically on every `docker compose up` (web waits for it to exit 0).
 Re-run by hand with:  docker compose run --rm migrate
@@ -170,11 +170,28 @@ def mongo_validators(s: Settings) -> None:
             else:
                 db.create_collection(name, **opts)
                 log(f"mongo validator {name}: collection created")
+        mongo_views(db, existing)
         # The ETL creates the indexes of the collections it loads; nothing loads these, so they are made here.
         created = create_indexes(db, APP_COLLECTIONS)
         log(f"mongo indexes on {', '.join(APP_COLLECTIONS)}: {', '.join(created)}")
     finally:
         client.close()
+
+
+# Read-only views (MongoDB views cannot be written). buyers_public is the counterpart of PostgreSQL's v_buyer_public
+# (009_buyer_public.sql): the accounts without password_hash. MongoDB has no read-only identity that could be limited
+# to it (the app user signs people in, so it must read the hashes), so it is offered, not enforced.
+MONGO_VIEWS = {"buyers_public": ("buyers", [{"$project": {"password_hash": 0}}])}
+
+
+def mongo_views(db, existing: set[str]) -> None:
+    for name, (source, pipeline) in MONGO_VIEWS.items():
+        if name in existing:
+            db.command("collMod", name, viewOn=source, pipeline=pipeline)
+            log(f"mongo view {name}: updated")
+        else:
+            db.command("create", name, viewOn=source, pipeline=pipeline)
+            log(f"mongo view {name}: created")
 
 
 # ------------------------------------------------------------------ PostgreSQL

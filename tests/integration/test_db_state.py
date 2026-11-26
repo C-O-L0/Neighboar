@@ -31,7 +31,9 @@ def test_the_fingerprint_covers_every_table_and_collection(state):
     assert {"resale_transactions", "building_profiles", "buyers", "counters", "hawker_centres"} <= set(mongo)
     for name, coll in mongo.items():
         assert coll["count"] >= 0 and len(coll["sha256"]) == 64, name
-        assert "_id_" in coll["indexes"], name
+        if "viewOn" not in coll["options"]:  # a view (buyers_public) has no indexes of its own
+            assert "_id_" in coll["indexes"], name
+    assert mongo["buyers_public"]["options"]["viewOn"] == "buyers" and mongo["buyers_public"]["indexes"] == {}
     assert "validator" in mongo["resale_transactions"]["options"]
     assert mongo["resale_transactions"]["options"]["validationAction"] == "error"
 

@@ -9,6 +9,10 @@ MongoDB: `connectionStatus` with `showPrivileges` for `app` and `app_admin`, com
 db/migrate.py, plus the role names each user holds.
 
 Then real attempted writes for a representative subset: PostgreSQL SQLSTATE 42501, MongoDB code 13.
+
+View-based security (009_buyer_public.sql): app_ro has no SELECT on buyer and reads accounts through v_buyer_public,
+which has no password_hash. MongoDB has the matching read-only view buyers_public, but no identity is restricted to it:
+the benchmark reads as `app`, which signs people in and so must read the hashes. The asymmetry is deliberate.
 """
 
 from __future__ import annotations
@@ -46,7 +50,8 @@ RELATIONS: dict[str, dict[str, frozenset]] = {
     "building_flat_supply": _readable(),
     "hawker_centre": _readable(),
     "resale_transaction": _readable(),  # app_admin writes sales only through v_admin_sale (008_admin_sale_view.sql)
-    "buyer": _readable(extra_rw=DML),
+    # app_ro reads accounts only through v_buyer_public, which leaves out password_hash (009_buyer_public.sql).
+    "buyer": {**_readable(extra_rw=DML), "app_ro": NONE},
     "saved_building": _readable(extra_rw=DML),
     "household": _readable(extra_rw=DML),
     "household_member": _readable(extra_rw=DML),
@@ -58,6 +63,7 @@ RELATIONS: dict[str, dict[str, frozenset]] = {
     "v_town_year_stats": _readable(),
     "mv_town_month_stats": _readable(),
     "v_admin_sale": _readable(extra_admin=frozenset({"INSERT", "DELETE"})),
+    "v_buyer_public": _readable(),
 }
 
 # Sequences: only the three that the app's own inserts draw from. Nobody writes building ids at runtime.
@@ -202,6 +208,8 @@ PG_DENIED = [
     ("app_admin", "INSERT INTO resale_transaction (txn_id) VALUES (-1)"),
     ("app_admin", "UPDATE v_admin_sale SET resale_price = resale_price WHERE txn_id = -1"),
     ("app_ro", "CREATE TABLE privilege_probe (x int)"),
+    ("app_ro", "SELECT password_hash FROM buyer LIMIT 1"),
+    ("app_ro", "SELECT count(*) FROM buyer"),
 ]
 
 
@@ -223,6 +231,30 @@ def test_the_permitted_writes_are_not_refused(pg_rw, pg_admin):
     assert pg_rw.execute("UPDATE household_saved SET note = note WHERE household_id = -1").rowcount == 0
     pg_rw.rollback()
     pg_admin.rollback()
+
+
+# ------------------------------------------------------------------------------- view-based security (009)
+
+
+def test_app_ro_reads_accounts_only_through_the_view_without_password_hashes(pg_ro, pg_owner):
+    """Lec01 p.28, Lec03 p.36: a view exposes the columns a role may see. app_ro has no SELECT on buyer (42501, in
+    PG_DENIED), but reads every account through v_buyer_public, which has no password_hash column."""
+    columns = [d.name for d in pg_ro.execute("SELECT * FROM v_buyer_public LIMIT 0").description]
+    assert columns == ["buyer_id", "email", "display_name", "is_admin", "created_at", "last_active_at"]
+    assert "password_hash" not in columns
+    count = pg_owner.execute("SELECT count(*) FROM buyer").fetchone()[0]
+    assert pg_ro.execute("SELECT count(*) FROM v_buyer_public").fetchone()[0] == count
+    pg_ro.rollback()
+
+
+def test_mongo_buyers_public_view_leaves_out_password_hashes(mongo_app, mongo_etl):
+    """The MongoDB counterpart is offered, not enforced: no MongoDB identity is limited to it, because the app user
+    signs people in and so must read the hashes in buyers (see the integrity matrix notes)."""
+    info = next(mongo_etl.list_collections(filter={"name": "buyers_public"}))  # app may not list collections
+    assert info["type"] == "view" and info["options"]["viewOn"] == "buyers"
+    doc = mongo_app.buyers_public.find_one({})
+    assert doc is not None and "password_hash" not in doc and "email" in doc
+    assert mongo_app.buyers_public.count_documents({}) == mongo_app.buyers.count_documents({})
 
 
 # --------------------------------------------------------------------------------------------------- MongoDB

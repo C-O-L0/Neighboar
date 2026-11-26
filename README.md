@@ -40,7 +40,7 @@ The [user manual](docs/user_manual.md) walks through every page with screenshots
 | Benchmark | `bench/`: timed cases, throughput, scaling and index on/off, with charts |
 | CI | GitHub Actions: lint (ruff), the whole stack on the sample data, every test |
 
-Both database images are pinned to exact versions, so every machine and the benchmark run the same releases. The app connects with least-privilege accounts: buyers' pages use a read-write role without schema rights, the admin routes a separate role, and the benchmark's reads a select-only role.
+Both database images are pinned to exact versions, so every machine and the benchmark run the same releases. The app connects with least-privilege accounts: buyers' pages use a read-write role without schema rights, the admin routes a separate role, and the benchmark's reads a select-only role that sees accounts only through a view without password hashes.
 
 ## Data
 
