@@ -1,8 +1,9 @@
 """Enumerate every write rule from the live catalogues of both databases (task 3.5a).
 
-PostgreSQL: constraints (c, f, n, p, u), unique indexes that have no constraint, user triggers, and the
-length and precision limits of VARCHAR and NUMERIC columns. MongoDB: every rule found by walking the live
-collection validators. Keys look like `pg:<table>.<name>` and `mongo:<collection>:<json path>:<keyword>`.
+PostgreSQL: constraints (c, f, n, p, u), the CHECKs of domains that columns use, unique indexes that have no
+constraint, user triggers, and the length and precision limits of VARCHAR and NUMERIC columns. MongoDB: every rule
+found by walking the live collection validators. Keys look like `pg:<table>.<name>` and
+`mongo:<collection>:<json path>:<keyword>`.
 """
 
 from __future__ import annotations
@@ -59,6 +60,17 @@ PG_TYPES = """
            OR (data_type = 'numeric' AND numeric_precision IS NOT NULL))
     ORDER BY 1, 2"""
 
+# CHECK constraints of a domain (CREATE DOMAIN, 007_domains.sql) live on the type, not the table: one rule per
+# column that uses the domain, keyed like a table CHECK, since the violation names the domain constraint.
+PG_DOMAIN_CHECKS = """
+    SELECT c.table_name, k.conname, c.column_name
+    FROM information_schema.columns c
+    JOIN pg_namespace n ON n.nspname = c.domain_schema
+    JOIN pg_type t ON t.typnamespace = n.oid AND t.typname = c.domain_name
+    JOIN pg_constraint k ON k.contypid = t.oid AND k.contype = 'c'
+    WHERE c.table_schema = 'public' AND c.table_name = ANY(%s)
+    ORDER BY 1, 2"""
+
 SCHEMA_KEYWORDS = (
     "bsonType",
     "minimum",
@@ -82,6 +94,8 @@ def pg_rules(conn) -> dict[str, dict]:
     rules: dict[str, dict] = {}
     for table, name, kind, column in conn.execute(PG_CONSTRAINTS, (tables,)):
         rules[f"pg:{table}.{name}"] = {"kind": kind, "table": table, "name": name, "column": column}
+    for table, name, column in conn.execute(PG_DOMAIN_CHECKS, (tables,)):
+        rules[f"pg:{table}.{name}"] = {"kind": "c", "table": table, "name": name, "column": column}
     for table, name in conn.execute(PG_INDEXES, (tables,)):
         rules[f"pg:{table}.{name}"] = {"kind": "index", "table": table, "name": name, "column": None}
     for table, name in conn.execute(PG_TRIGGERS, (tables,)):

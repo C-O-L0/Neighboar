@@ -89,7 +89,7 @@ One row per sale, including 318 rows that are exact duplicates of another row (k
 | `storey_min`, `storey_max` | int16 | `SMALLINT CHECK 1 <= min <= max <= 60` | `storey_range` (`10 TO 12`) | 17 bands, highest `49 TO 51` |
 | `floor_area_sqm` | decimal(5,1) | `NUMERIC(5,1) CHECK > 0 AND < 400` | `floor_area_sqm` | `44.00` becomes 44.0; a value that would lose a digit is rejected. Range 31.0 to 366.7 |
 | `remaining_lease_months` | int16 | `SMALLINT CHECK 0..1188` | `remaining_lease` | three formats: `61 years 04 months` (202,025), `61 years 01 month` (19,528), `95 years` (19,804). Kept per sale because it is not derivable from the lease year and month. Also the evidence for the block's lease year; the cleaner reports sales more than 24 months from a 99-year lease starting in their own lease year (1 in the snapshot, the 37 TEBAN GDNS RD sale) and keeps them |
-| `resale_price` | decimal(9,2) | `NUMERIC(9,2) CHECK > 0` | `resale_price` | exact; 67 have cents |
+| `resale_price` | decimal(9,2) | `price` (domain: `NUMERIC(9,2) CHECK (VALUE > 0)`, 007) | `resale_price` | exact; 67 have cents |
 | `source` | not in parquet | `VARCHAR(8) NOT NULL CHECK (source IN ('snapshot','admin'))`, no default | | provenance: the loaders write `snapshot`, admin routes write `admin`; an insert must name it. MongoDB `resale_transactions.source` is required with the same two values. Before a formal benchmark, both databases are reloaded from the pinned snapshot; removing admin rows alone cannot restore deleted or modified snapshot rows |
 
 Not stored per sale: `town` (from the building), `lease_commence_date` (moved to `building`).
@@ -101,7 +101,7 @@ Not stored per sale: `town` (from the building), `lease_commence_date` (moved to
 | `hawker_id` | int32 | `INT PK` | `OBJECTID` | unique, checked |
 | `name` | string | text (longest 80 characters) | `NAME` | trimmed |
 | `address` | string, null | text (longest 75 characters) | `ADDRESS_MYENV` | trimmed |
-| `postal_code` | string, null | `CHAR(6)` | `ADDRESSPOSTALCODE` | kept only if exactly 6 digits (all 129 are) |
+| `postal_code` | string, null | `postal_code` (domain: `CHAR(6) CHECK (VALUE ~ '^[0-9]{6}$')`, 007) | `ADDRESSPOSTALCODE` | kept only if exactly 6 digits (all 129 are) |
 | `status` | string | `VARCHAR(30)` | `STATUS` | `Existing` 103, `Existing (new)` 16, `Under Construction` 6, `Existing (replacement)` 3, `Interim Centre` 1; food-access queries exclude `Under Construction` |
 | `stall_count` | int16, null | `SMALLINT CHECK >= 0` | `NUMBER_OF_COOKED_FOOD_STALLS` | 0 to 226 |
 | `latitude`, `longitude` | decimal(9,6) | `NUMERIC(9,6) NOT NULL` | GeoJSON point `[lon, lat]` | rounded to 6 dp, bounding-box checked. MongoDB keeps the original GeoJSON Feature shape |

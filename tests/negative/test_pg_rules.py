@@ -378,7 +378,7 @@ case(
     R + "resale_transaction_remaining_lease_months_check#maximum",
     spec("resale_transaction", sale, {"remaining_lease_months": 1189}),
 )
-case(R + "resale_transaction_resale_price_check", spec("resale_transaction", sale, {"resale_price": Decimal("0")}))
+case(R + "price_positive", spec("resale_transaction", sale, {"resale_price": Decimal("0")}))
 case(R + "resale_transaction_source_check", spec("resale_transaction", sale, {"source": "other"}))
 case(R + "storey_band#storey_min:minimum", spec("resale_transaction", sale, {"storey_min": 0}))
 case(R + "storey_band#storey_min:maximum", spec("resale_transaction", sale, {"storey_min": 61}))
@@ -515,7 +515,7 @@ H = "pg:hawker_centre."
 case(H + "hawker_centre_pkey", spec("hawker_centre", hawker_b, {"hawker_id": 900001}, [("hawker_centre", hawker)]))
 for _col in ("hawker_id", "name", "status", "latitude", "longitude"):
     case(f"{H}hawker_centre_{_col}_not_null", spec("hawker_centre", hawker, {_col: None}))
-case(H + "hawker_centre_postal_code_check", spec("hawker_centre", hawker, {"postal_code": "12345A"}))
+case(H + "postal_code_six_digits", spec("hawker_centre", hawker, {"postal_code": "12345A"}))
 case(H + "hawker_centre_stall_count_check", spec("hawker_centre", hawker, {"stall_count": -1}))
 case(H + "hawker_centre_latitude_check#minimum", spec("hawker_centre", hawker, {"latitude": Decimal("1.14")}))
 case(H + "hawker_centre_latitude_check#maximum", spec("hawker_centre", hawker, {"latitude": Decimal("1.49")}))
