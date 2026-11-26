@@ -1,6 +1,6 @@
 # Neighboar Build Plan (v3, after two review rounds)
 
-> This is the plan written at the start of the project (October 2026), kept as a record of the design decisions. What was built differs in places: the pages were rebuilt for buyers (Rankings, Food by town and Health were retired), households were added (13 PostgreSQL tables, not 9), and `PROJECT_PROGRESS.md` is no longer in the repository. For the project as built, see the [README](../README.md), the [user manual](user_manual.md) and the [data dictionary](data_dictionary.md).
+> This is the plan written at the start of the project (October 2026), kept as a record of the design decisions. What was built differs in places: the pages were rebuilt for buyers (Food by town and Health were retired; Rankings was retired and later restored), households were added (13 PostgreSQL tables, not 9), and migrations 007-009 added domains and two views (section 15), and `PROJECT_PROGRESS.md` is no longer in the repository. For the project as built, see the [README](../README.md), the [user manual](user_manual.md) and the [data dictionary](data_dictionary.md).
 
 Team 65, INF2003 Database Systems, Y2T1. Drafted Sun 18 Oct 2026. Final submission Sun 29 Nov 2026, 11:30 PM; target submit Fri 27 Nov.
 
@@ -59,7 +59,7 @@ tests/        unit/ integration/ equivalence/ negative/
 PROJECT_PROGRESS.md        decisions, owners, PR log (README rule)
 ```
 
-## 4. PostgreSQL schema (3NF, 9 tables) [Q2]
+## 4. PostgreSQL schema (as planned: 3NF, 9 tables; as built: BCNF, 13 tables, see section 15) [Q2]
 
 | Table | Columns and constraints |
 |---|---|
@@ -202,3 +202,13 @@ Presenters per video segment are named at the start of Phase 5. The final report
 ## 15. Deliberate changes from the progress report (to state in the final report)
 
 Nine tables, not eight (`hawker_centre`, needed for the committed Haversine query); `lease_commence_year` moved from `resale_transaction` to `building` (3NF), chosen by the sales' remaining lease where they disagree (37 TEBAN GDNS RD: the one sale recorded as 1981, in Jan 2025 with 40 years 01 month remaining, fits 1966 (about 40 years left), not 1981 (about 55), so 1981 is a suspected source error inferred from remaining-lease consistency; dataset-wide, 1 sale has a remaining lease that disagrees with its own lease year, that same row); prices `NUMERIC(9,2)` because of fractional source values; stub building for 82 MACPHERSON LANE so all 241,357 sales load in both DBs (the README had planned to keep them separate); 318 identical rows kept as distinct sales; `source` provenance marker on sales (`snapshot` or `admin`, no default) to distinguish imported and admin-created sales; formal benchmarks require a full snapshot reload; Mongo single-node replica set (transactions, not HA); admin sale recording added so the trigger, MV refresh and stats recompute run at runtime.
+
+Added after this plan was written (also to state in the final report):
+
+- **Households (4 more tables, 13 in all).** `household`, `household_member`, `household_invitation` and `household_saved` in PostgreSQL (`db/postgres/006_households.sql`) and `households` and `invitations` in MongoDB. Two buyers share one shortlist; triggers cap a household at two members and its shortlist at 50 blocks, and accept merges both personal lists in one transaction with row locks taken in buyer-id order (deadlock prevention). The progress report did not include it.
+- **Pages rebuilt for buyers.** Search, trends and saved CRUD became Find a home, Check a price, Town trends, Shortlist and Compare; Advanced search stays in the footer. Food by town became a filter on Find a home ("open hawker centre within D m": Haversine with `LATERAL` in PostgreSQL, `$lookup` running `$geoNear` in MongoDB), which answers the progress report's "within 1 km and within budget" question directly. Town rankings (`RANK() OVER`, correlated subquery; `$setWindowFields`, `$rank`, `$facet`) was retired and then restored as a page.
+- **BCNF, not 3NF.** `docs/normalisation.md` lists the functional dependencies of all 13 tables, computes the closure of {block, street}, and shows each table is in BCNF, assuming street -> town is not a business rule.
+- **Migration 007, domains.** `price` (NUMERIC(9,2), above 0) and `postal_code` (six digits) as `CREATE DOMAIN`; the views and the materialised view that read those columns are dropped and recreated in the same transaction.
+- **Migration 008, admin writes through a view.** `v_admin_sale ... WITH CASCADED CHECK OPTION`; `app_admin` loses direct DML on `resale_transaction` and writes only through the view, so an administrator records and deletes only admin sales (the same rule is applied in MongoDB). Admin can also import sales from a CSV file: one transaction with a `SAVEPOINT` per row in PostgreSQL; rows checked first, then one transaction, in MongoDB.
+- **Migration 009, accounts through a view.** `app_ro` (the benchmark's read identity) reads `v_buyer_public`, which has no password hash, instead of `buyer`.
+
