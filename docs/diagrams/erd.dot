@@ -3,7 +3,7 @@
 // Render: python -m docs.diagrams.build
 digraph neighboar_erd {
   graph [rankdir=LR, splines=spline, nodesep=0.35, ranksep=0.9, fontname="Helvetica", fontsize=12, pad=0.3,
-         label="Neighboar relational schema (13 tables, 3NF).\nCrow's foot: | one, O zero, < many. UQ1 = composite unique (block, street); UQ2 = (household_id, seat).", labelloc=b];
+         label="Neighboar relational schema (13 tables, BCNF).\nCrow's foot: | one, O zero, < many. UQ1 = composite unique (block, street); UQ2 = (household_id, seat).", labelloc=b];
   node [shape=plaintext, fontname="Helvetica", fontsize=11];
   { rank=same; town; flat_type; flat_model; }
   { rank=same; building; buyer; hawker_centre; }
