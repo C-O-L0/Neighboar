@@ -84,10 +84,20 @@ def test_without_demo_mode_there_is_no_switch_and_no_timing(building_path):
         assert 'action="/demo"' in resp.text and 'aria-pressed="false"' in resp.text, path
 
 
+FIND_CURRENT = r'<a href="/" aria-current="page"><span class="label-long">Find a home</span>'
+
+
 def test_current_menu_item_is_marked():
     assert re.search(r'<a href="/search" aria-current="page">Advanced search</a>', get("/search").text)
-    assert re.search(r'<a href="/" aria-current="page">Find a home</a>', get("/").text)
-    assert re.search(r'<a href="/" aria-current="page">Find a home</a>', get(EXPLORE).text)  # results of the same task
+    assert re.search(FIND_CURRENT, get("/").text)
+    assert re.search(FIND_CURRENT, get(EXPLORE).text)  # results of the same task
+
+
+def test_signed_out_menu_has_short_labels_for_phones():
+    """Four full labels are wider than a phone; without the short ones the page scrolls sideways."""
+    text = get("/").text
+    for short in ("Find", "Price check", "Trends", "Rankings"):
+        assert f'<span class="label-short" aria-hidden="true">{short}</span>' in text, short
     assert 'aria-current="page"' not in get("/glossary").text
 
 

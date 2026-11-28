@@ -18,9 +18,9 @@
         Neighboar
       </a>
       <nav class="menu" aria-label="Main">
-        {# Signed in, four items do not fit a phone: the short label shows there, the full one stays for screen readers. #}
+        {# Four or five items do not fit a phone in full: the short label shows there, the full one stays for screen readers. #}
         {% for href, label, short, current in [('/', 'Find a home', 'Find', ('/', '/explore')), ('/price-check', 'Check a price', 'Price check', ('/price-check',)), ('/trends', 'Town trends', 'Trends', ('/trends',)), ('/rankings', 'Town rankings', 'Rankings', ('/rankings',))] %}
-        <a href="{{ href }}"{% if path in current %} aria-current="page"{% endif %}>{% if account %}<span class="label-long">{{ label }}</span><span class="label-short" aria-hidden="true">{{ short }}</span>{% else %}{{ label }}{% endif %}</a>
+        <a href="{{ href }}"{% if path in current %} aria-current="page"{% endif %}><span class="label-long">{{ label }}</span><span class="label-short" aria-hidden="true">{{ short }}</span></a>
         {% endfor %}
         {% if account %}<a href="/shortlist"{% if path in ('/shortlist', '/household') %} aria-current="page"{% endif %}>Shortlist{% if shortlist %} <span class="menu-count">{{ shortlist.count }}</span>{% endif %}</a>{% endif %}
       </nav>
@@ -29,7 +29,7 @@
         <details class="account-menu">
           <summary>
             <span class="avatar" aria-hidden="true">{{ (account.display_name or account.email)[:1]|upper }}{% if shortlist and shortlist.invitations %}<span class="avatar-dot"></span>{% endif %}</span>
-            <span><span class="sr">Signed in as </span>{{ account.display_name or account.email }}{% if shortlist and shortlist.invitations %}<span class="sr">, {{ shortlist.invitations }} invitation{{ '' if shortlist.invitations == 1 else 's' }} waiting</span>{% endif %}</span>
+            <span class="account-name" title="{{ account.display_name or account.email }}"><span class="sr">Signed in as </span>{{ account.display_name or account.email }}{% if shortlist and shortlist.invitations %}<span class="sr">, {{ shortlist.invitations }} invitation{{ '' if shortlist.invitations == 1 else 's' }} waiting</span>{% endif %}</span>
           </summary>
           <div class="account-pop">
             <a href="/account?db={{ db_mode }}">Your account</a>

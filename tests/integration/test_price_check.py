@@ -58,7 +58,8 @@ def blocks(pg_rw):
 
 def test_the_menu_links_to_the_price_check():
     page = get("/").text
-    assert '<a href="/price-check">Check a price</a>' in page and 'class="side-card" href="/price-check"' in page
+    assert '<a href="/price-check"><span class="label-long">Check a price</span>' in page
+    assert 'class="side-card" href="/price-check"' in page
 
 
 @pytest.mark.parametrize("db", MODES)
